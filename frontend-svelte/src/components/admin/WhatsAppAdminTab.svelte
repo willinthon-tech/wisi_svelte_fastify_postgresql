@@ -561,6 +561,11 @@
           <button class="btn-secondary" on:click={() => handleConnect(true)} disabled={isConnecting} style="margin-left: 6px; font-size: 12px; padding: 6px 12px;">
             ⚡ Forzar Reconexión
           </button>
+          {#if status.hasSavedSession}
+            <button class="btn-disconnect" on:click={handleDisconnect} disabled={isDisconnecting} style="font-size: 12px; padding: 6px 12px;">
+              {isDisconnecting ? "Limpiando..." : "🗑️ Nuevo QR"}
+            </button>
+          {/if}
         {:else}
           <div class="status-pill disconnected">
             <span class="status-dot gray"></span>
@@ -572,10 +577,23 @@
           <button class="btn-connect" on:click={() => handleConnect(false)} disabled={isConnecting}>
             {isConnecting ? "Conectando..." : (status.hasSavedSession ? "⚡ Reconectar Sesión" : "📲 Generar QR / Vincular")}
           </button>
+          {#if status.hasSavedSession}
+            <button class="btn-disconnect" on:click={handleDisconnect} disabled={isDisconnecting} style="font-size: 12px; padding: 8px 12px;">
+              {isDisconnecting ? "Limpiando..." : "🗑️ Nuevo QR"}
+            </button>
+          {/if}
         {/if}
       {/if}
     </div>
   </div>
+
+  {#if status.error && status.status !== 'connected'}
+    <div class="wa-card" style="background: #fef2f2; border: 1px solid #fecaca; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+      <div style="font-size: 13px; color: #991b1b;">
+        <strong>⚠️ Detalle de conexión:</strong> {status.error}
+      </div>
+    </div>
+  {/if}
 
   <!-- 2. ESTADO CONECTANDO / GENERANDO QR -->
   {#if status.status === 'connecting'}
@@ -634,7 +652,7 @@
           <button class="btn-primary" on:click={() => fetchStatus()} style="font-size: 13px;">
             🔄 Ya escaneé / Comprobar conexión
           </button>
-          <button class="btn-secondary" on:click={() => handleConnect()} style="font-size: 13px;">
+          <button class="btn-secondary" on:click={() => handleConnect(true)} style="font-size: 13px;">
             ⚡ Regenerar Nuevo Código QR
           </button>
         </div>

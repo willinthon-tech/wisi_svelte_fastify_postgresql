@@ -1,4 +1,4 @@
-import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@whiskeysockets/baileys';
+import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode';
 import pino from 'pino';
 import path from 'path';
@@ -106,6 +106,10 @@ class WhatsAppService {
     this.reconnectAttempts = 0;
     this.maxReconnectAttempts = 6;
     this.circuitBreakerUntil = 0;
+
+    // Caché de versión de WhatsApp Web para evitar error 405 por protocolo obsoleto
+    this.cachedWaVersion = null;
+    this.cachedWaVersionAt = 0;
 
     // Caché en memoria para evitar saturar WhatsApp y PostgreSQL
     this.groupsCache = null;
@@ -264,6 +268,46 @@ class WhatsAppService {
     }
   }
 
+  async resolveWaVersion(forceRefresh = false) {
+    const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 horas
+    if (!forceRefresh && Array.isArray(this.cachedWaVersion) && (Date.now() - this.cachedWaVersionAt < CACHE_TTL_MS)) {
+      return this.cachedWaVersion;
+    }
+
+    const withTimeout = (promise, ms) => Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout consultando versión WA')), ms))
+    ]);
+
+    try {
+      const waRes = await withTimeout(fetchLatestWaWebVersion({}), 5000);
+      if (waRes?.isLatest && Array.isArray(waRes.version)) {
+        this.cachedWaVersion = waRes.version;
+        this.cachedWaVersionAt = Date.now();
+        console.log(`🌐 [WhatsApp] Versión WA Web resuelta: [${waRes.version.join(', ')}]`);
+        return waRes.version;
+      }
+    } catch (e) {
+      console.warn('⚠️ [WhatsApp] No se pudo obtener fetchLatestWaWebVersion:', e.message);
+    }
+
+    try {
+      const baileysRes = await withTimeout(fetchLatestBaileysVersion({}), 5000);
+      if (baileysRes?.isLatest && Array.isArray(baileysRes.version)) {
+        this.cachedWaVersion = baileysRes.version;
+        this.cachedWaVersionAt = Date.now();
+        console.log(`🌐 [WhatsApp] Versión Baileys resuelta (fallback): [${baileysRes.version.join(', ')}]`);
+        return baileysRes.version;
+      }
+    } catch (e) {
+      console.warn('⚠️ [WhatsApp] No se pudo obtener fetchLatestBaileysVersion:', e.message);
+    }
+
+    const safeFallback = this.cachedWaVersion || [2, 3000, 1056699981];
+    console.warn(`⚠️ [WhatsApp] Usando versión fallback conocida: [${safeFallback.join(', ')}]`);
+    return safeFallback;
+  }
+
   async connect(force = false) {
     // Si el Circuit Breaker está activo y no es una acción explícita forzada por el usuario
     if (!force && Date.now() < this.circuitBreakerUntil) {
@@ -319,10 +363,14 @@ class WhatsAppService {
     const currentAuthDir = resolveAuthDir();
 
     try {
-      const { state, saveCreds } = await useMultiFileAuthState(currentAuthDir);
+      const [{ state, saveCreds }, waVersion] = await Promise.all([
+        useMultiFileAuthState(currentAuthDir),
+        this.resolveWaVersion(Boolean(force))
+      ]);
 
       this.sock = makeWASocket({
         auth: state,
+        version: waVersion,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
         browser: ['WISI Casino System', 'Chrome', '1.0.0'],
@@ -338,18 +386,18 @@ class WhatsAppService {
 
       this.sock.ev.on('creds.update', saveCreds);
 
-      // Esperar hasta que Baileys emita el primer código QR o abra la conexión
+      // Esperar hasta que Baileys emita el primer código QR (con imagen lista), abra o cierre la conexión
+      let resolveFirstEvent = null;
       const waitForFirstEvent = new Promise((resolve) => {
-        const timeout = setTimeout(() => resolve(), 4000);
-
-        const checkHandler = (update) => {
-          if (update.qr || update.connection === 'open' || update.connection === 'close') {
-            clearTimeout(timeout);
-            setTimeout(() => resolve(), 100);
-          }
+        const timeout = setTimeout(() => {
+          resolveFirstEvent = null;
+          resolve();
+        }, 6000);
+        resolveFirstEvent = () => {
+          clearTimeout(timeout);
+          resolveFirstEvent = null;
+          resolve();
         };
-
-        this.sock?.ev?.on('connection.update', checkHandler);
       });
 
       this.sock.ev.on('connection.update', async (update) => {
@@ -366,9 +414,12 @@ class WhatsAppService {
             this.status = 'waiting_qr';
             this.isConnecting = false;
             this.reconnectAttempts = 0; // Código QR emitido con éxito
+            this.lastError = null;
             console.log('⚡ [WhatsApp] Nuevo código QR generado para vinculación.');
           } catch (qrErr) {
             console.error('Error generando imagen QR:', qrErr);
+          } finally {
+            resolveFirstEvent?.();
           }
         }
 
@@ -377,6 +428,7 @@ class WhatsAppService {
           this.isConnecting = false;
           this.qrDataUrl = null;
           this.qrRaw = null;
+          this.lastError = null;
           this.reconnectAttempts = 0; // Conexión exitosa: resetear contador
           this.circuitBreakerUntil = 0;
 
@@ -389,25 +441,36 @@ class WhatsAppService {
           };
 
           console.log(`✅ [WhatsApp] Conectado exitosamente como: ${this.userInfo.name} (${this.userInfo.phone})`);
+          resolveFirstEvent?.();
         }
 
         if (connection === 'close') {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
+          const errMsg = lastDisconnect?.error?.message || '';
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
           const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
 
-          console.warn(`⚠️ [WhatsApp] Conexión cerrada. Código: ${statusCode}. LoggedOut: ${isLoggedOut}. RestartRequired: ${isRestartRequired}`);
+          console.warn(`⚠️ [WhatsApp] Conexión cerrada. Código: ${statusCode}. Msg: ${errMsg}. LoggedOut: ${isLoggedOut}. RestartRequired: ${isRestartRequired}`);
 
           this.destroySocket();
           this.isConnecting = false;
+
+          // Si WhatsApp rechazó la versión del cliente (405), invalidar caché de versión inmediatamente
+          if (statusCode === 405) {
+            this.cachedWaVersion = null;
+            this.cachedWaVersionAt = 0;
+          }
 
           if (isLoggedOut) {
             this.status = 'disconnected';
             this.userInfo = null;
             this.qrDataUrl = null;
+            this.qrRaw = null;
             this.reconnectAttempts = 0;
+            this.lastError = 'Sesión cerrada desde el teléfono móvil o revocada por WhatsApp.';
             this.clearAuthFiles();
             console.log('🚪 [WhatsApp] Sesión cerrada desde el teléfono celular.');
+            resolveFirstEvent?.();
             return;
           }
 
@@ -416,6 +479,19 @@ class WhatsAppService {
             this.status = 'connecting';
             console.log('🔄 [WhatsApp] Reinicio de handshake requerido (515). Reconectando de forma ordenada...');
             this.scheduleReconnect(1500);
+            resolveFirstEvent?.();
+            return;
+          }
+
+          // Si no hay sesión guardada y expiró la espera de escaneo de QR, detener limpiamente sin entrar en bucle
+          if (!this.hasSavedSession() && (statusCode === 408 || errMsg.toLowerCase().includes('qr refs attempts ended'))) {
+            this.status = 'disconnected';
+            this.qrDataUrl = null;
+            this.qrRaw = null;
+            this.reconnectAttempts = 0;
+            this.lastError = 'El código QR expiró sin ser escaneado. Haz clic en "Generar QR / Vincular" para intentar nuevamente.';
+            console.log('⌛ [WhatsApp] Código QR expirado sin escaneo.');
+            resolveFirstEvent?.();
             return;
           }
 
@@ -426,18 +502,23 @@ class WhatsAppService {
             const pauseMinutes = 5;
             this.circuitBreakerUntil = Date.now() + (pauseMinutes * 60 * 1000);
             this.status = 'disconnected';
-            this.lastError = `Pausa preventiva (${pauseMinutes} min) tras ${this.maxReconnectAttempts} intentos fallidos consecutivos de conexión.`;
+            this.lastError = `Pausa preventiva (${pauseMinutes} min) tras ${this.maxReconnectAttempts} intentos fallidos consecutivos (código ${statusCode || 'desconocido'}${errMsg ? `: ${errMsg}` : ''}).`;
             console.warn(`🛑 [WhatsApp Circuit Breaker] Límite de ${this.maxReconnectAttempts} intentos consecutivos alcanzado. Pausando auto-reconexión por ${pauseMinutes} minutos para proteger el VPS.`);
             // Programar reactivación al finalizar el enfriamiento
             this.scheduleReconnect(pauseMinutes * 60 * 1000, true);
+            resolveFirstEvent?.();
             return;
           }
 
           // Backoff exponencial ordenado: 5s, 10s, 20s, 40s, 60s, 60s...
           const delayMs = Math.min(5000 * Math.pow(2, this.reconnectAttempts - 1), 60000);
           this.status = 'connecting';
+          this.lastError = statusCode === 405
+            ? `WhatsApp rechazó el protocolo anterior (Error 405). Renovando versión y reintentando (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`
+            : `Conexión interrumpida (código ${statusCode || 'red'}${errMsg ? `: ${errMsg}` : ''}). Reintento ${this.reconnectAttempts}/${this.maxReconnectAttempts}...`;
           console.log(`⏳ [WhatsApp] Conexión caída. Reintento ${this.reconnectAttempts}/${this.maxReconnectAttempts} en ${Math.round(delayMs / 1000)}s...`);
           this.scheduleReconnect(delayMs);
+          resolveFirstEvent?.();
         }
       });
 
