@@ -5,7 +5,7 @@ export const pendingSyncCountStore = writable(0);
 export const isLocalDbReadyStore = writable(false);
 
 const DB_NAME = 'wisi_local_db_v1';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 
 /**
  * Generador de UUID v4 seguro y compatible con cualquier entorno:
@@ -67,6 +67,7 @@ export const LOCAL_STORES = [
   'cortes',
   'ciclos',
   'libros',
+  'libros_bingo',
   'libro_control_clientes',
   'libro_aportes',
   'libro_control_llaves',

@@ -50,6 +50,9 @@ import {
   getClientesModel, getClientesFilterOptionsModel, createClienteModel, updateClienteModel, deleteClienteModel,
   getRangosModel, createRangoModel, updateRangoModel, deleteRangoModel,
   getLibroAportesModel, createLibroAporteModel, updateLibroAporteModel, deleteLibroAporteModel,
+  getLibrosBingoModel, getLibroBingoByIdModel, getLibrosBingoFilterOptionsModel, createLibroBingoModel, updateLibroBingoModel, deleteLibroBingoModel,
+  getRangosBingoModel, createRangoBingoModel, updateRangoBingoModel, deleteRangoBingoModel,
+  getValoresCartonesModel, createValorCartonModel, updateValorCartonModel, deleteValorCartonModel,
   getDeltaSyncModel
 } from '../models/master.model.js';
 import { broadcastMasterSync, broadcastSystemVersionUpdate, broadcastLibroUpdate } from '../config/websocket.js';
@@ -2046,6 +2049,177 @@ export async function deleteLibro(request, reply) {
     const { id } = request.params;
     const result = await deleteLibroModel(id);
     try { broadcastLibroUpdate({ libroId: id, modulo: 'libro', action: 'delete', data: { id } }); } catch (e) {}
+    return reply.send(result);
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+// =========================================================================
+// 🎱 CONTROLADORES DE LIBROS BINGO (BINGO: OPERACION)
+// =========================================================================
+
+export async function getLibrosBingoFilterOptions(request, reply) {
+  try {
+    const q = request.query || {};
+    const userSalaIds = parseIds(q.user_sala_ids);
+    const salaIds = parseIds(q.sala_ids);
+
+    const result = await getLibrosBingoFilterOptionsModel({
+      userSalaIds,
+      salaIds,
+      search: q.search
+    });
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function getLibrosBingo(request, reply) {
+  try {
+    const result = await getLibrosBingoModel(request.query);
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function getLibroBingoById(request, reply) {
+  try {
+    const { id } = request.params;
+    const result = await getLibroBingoByIdModel(id);
+    if (!result.success) {
+      return reply.status(404).send(result);
+    }
+    return reply.send(result);
+  } catch (err) {
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function createLibroBingo(request, reply) {
+  try {
+    const data = parseBody(request.body);
+    const result = await createLibroBingoModel(data);
+    try { broadcastLibroUpdate({ libroId: result?.uuid || result?.id, modulo: 'libro_bingo', action: 'create', data: result }); } catch (e) {}
+    return reply.status(201).send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function updateLibroBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const data = parseBody(request.body);
+    const result = await updateLibroBingoModel(id, data);
+    try { broadcastLibroUpdate({ libroId: id, modulo: 'libro_bingo', action: 'update', data: result }); } catch (e) {}
+    return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function deleteLibroBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const result = await deleteLibroBingoModel(id);
+    try { broadcastLibroUpdate({ libroId: id, modulo: 'libro_bingo', action: 'delete', data: { id } }); } catch (e) {}
+    return reply.send(result);
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+// =========================================================================
+// ⚙️ CONTROLADORES DE CONFIGURACIÓN BINGO (RANGOS BINGO & VALORES CARTONES)
+// =========================================================================
+
+export async function getRangosBingo(request, reply) {
+  try {
+    const result = await getRangosBingoModel(request.query || {});
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function createRangoBingo(request, reply) {
+  try {
+    const data = parseBody(request.body);
+    const result = await createRangoBingoModel(data);
+    try { broadcastMasterSync('rangos_bingo', 'create', result); } catch (e) {}
+    return reply.status(201).send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function updateRangoBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const data = parseBody(request.body);
+    const result = await updateRangoBingoModel(id, data);
+    try { broadcastMasterSync('rangos_bingo', 'update', result); } catch (e) {}
+    return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function deleteRangoBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const result = await deleteRangoBingoModel(id);
+    try { broadcastMasterSync('rangos_bingo', 'delete', { id }); } catch (e) {}
+    return reply.send(result);
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function getValoresCartones(request, reply) {
+  try {
+    const result = await getValoresCartonesModel(request.query || {});
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function createValorCarton(request, reply) {
+  try {
+    const data = parseBody(request.body);
+    const result = await createValorCartonModel(data);
+    try { broadcastMasterSync('valores_cartones', 'create', result); } catch (e) {}
+    return reply.status(201).send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function updateValorCarton(request, reply) {
+  try {
+    const { id } = request.params;
+    const data = parseBody(request.body);
+    const result = await updateValorCartonModel(id, data);
+    try { broadcastMasterSync('valores_cartones', 'update', result); } catch (e) {}
+    return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function deleteValorCarton(request, reply) {
+  try {
+    const { id } = request.params;
+    const result = await deleteValorCartonModel(id);
+    try { broadcastMasterSync('valores_cartones', 'delete', { id }); } catch (e) {}
     return reply.send(result);
   } catch (err) {
     return reply.status(400).send({ success: false, error: err.message });

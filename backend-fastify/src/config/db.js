@@ -437,6 +437,55 @@ export async function initDb() {
       console.warn('Advertencia saneando nombres de clientes en initDb:', eSanear.message);
     }
 
+    // Garantizar tabla libros_bingo (BINGO: Operacion) espejo de libros
+    try {
+      await sql`
+        CREATE TABLE IF NOT EXISTS libros_bingo (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          descripcion VARCHAR(255) NOT NULL,
+          sala_uuid UUID REFERENCES salas(uuid) ON DELETE CASCADE,
+          active INTEGER DEFAULT 1,
+          is_deleted BOOLEAN DEFAULT false,
+          deleted_at TIMESTAMPTZ DEFAULT NULL,
+          created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS libros_bingo_sala_uuid_idx ON libros_bingo (sala_uuid);`;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS rangos_bingo (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          nombre VARCHAR(255) NOT NULL,
+          sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
+          active INTEGER DEFAULT 1,
+          is_deleted BOOLEAN DEFAULT false,
+          deleted_at TIMESTAMPTZ DEFAULT NULL,
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS rangos_bingo_sala_uuid_idx ON rangos_bingo (sala_uuid);`;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS valores_cartones (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          nombre VARCHAR(255) NOT NULL,
+          valor_real NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+          valor_alka NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+          sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
+          active INTEGER DEFAULT 1,
+          is_deleted BOOLEAN DEFAULT false,
+          deleted_at TIMESTAMPTZ DEFAULT NULL,
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS valores_cartones_sala_uuid_idx ON valores_cartones (sala_uuid);`;
+    } catch (eBingo) {
+      console.warn('Advertencia migrando tabla libros_bingo:', eBingo.message);
+    }
+
     isPgConnected = true;
     console.log(`\x1b[32m[CONECTADO]\x1b[0m Base de Datos: PostgreSQL | Host: ${PGHOST}:${PGPORT} | Base: ${PGDATABASE}`);
   } catch (err) {

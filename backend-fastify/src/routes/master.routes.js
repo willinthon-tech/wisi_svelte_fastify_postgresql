@@ -35,6 +35,9 @@ import {
   saveMaquinasReporte, getMaquinasReporte,
   getLlaves, getLlavesFilterOptions, createLlave, updateLlave, deleteLlave, restoreLlave, purgeLlave,
   getLibros, getLibroById, getLibrosFilterOptions, createLibro, updateLibro, deleteLibro,
+  getLibrosBingo, getLibroBingoById, getLibrosBingoFilterOptions, createLibroBingo, updateLibroBingo, deleteLibroBingo,
+  getRangosBingo, createRangoBingo, updateRangoBingo, deleteRangoBingo,
+  getValoresCartones, createValorCarton, updateValorCarton, deleteValorCarton,
   getLibroDropMesas, createLibroDropMesa, deleteLibroDropMesa,
   getLibroArqueoFichas, createOrUpdateLibroArqueoFicha, deleteLibroArqueoFicha,
   getLibroConteoMaquinas, createLibroConteoMaquina, updateLibroConteoMaquina, deleteLibroConteoMaquina,
@@ -264,6 +267,39 @@ export default async function masterRoutes(fastify, options) {
   fastify.put('/api/master/libros/:id', updateLibro);
   fastify.delete('/master/libros/:id', deleteLibro);
   fastify.delete('/api/master/libros/:id', deleteLibro);
+
+  // Libros Bingo (BINGO: Operacion)
+  fastify.get('/master/libros-bingo/filter-options', getLibrosBingoFilterOptions);
+  fastify.get('/api/master/libros-bingo/filter-options', getLibrosBingoFilterOptions);
+  fastify.get('/master/libros-bingo', getLibrosBingo);
+  fastify.get('/api/master/libros-bingo', getLibrosBingo);
+  fastify.get('/master/libros-bingo/:id', getLibroBingoById);
+  fastify.get('/api/master/libros-bingo/:id', getLibroBingoById);
+  fastify.post('/master/libros-bingo', createLibroBingo);
+  fastify.post('/api/master/libros-bingo', createLibroBingo);
+  fastify.put('/master/libros-bingo/:id', updateLibroBingo);
+  fastify.put('/api/master/libros-bingo/:id', updateLibroBingo);
+  fastify.delete('/master/libros-bingo/:id', deleteLibroBingo);
+  fastify.delete('/api/master/libros-bingo/:id', deleteLibroBingo);
+
+  // Configuración Bingo: Rangos Bingo & Valores Cartones
+  fastify.get('/master/rangos-bingo', getRangosBingo);
+  fastify.get('/api/master/rangos-bingo', getRangosBingo);
+  fastify.post('/master/rangos-bingo', createRangoBingo);
+  fastify.post('/api/master/rangos-bingo', createRangoBingo);
+  fastify.put('/master/rangos-bingo/:id', updateRangoBingo);
+  fastify.put('/api/master/rangos-bingo/:id', updateRangoBingo);
+  fastify.delete('/master/rangos-bingo/:id', deleteRangoBingo);
+  fastify.delete('/api/master/rangos-bingo/:id', deleteRangoBingo);
+
+  fastify.get('/master/valores-cartones', getValoresCartones);
+  fastify.get('/api/master/valores-cartones', getValoresCartones);
+  fastify.post('/master/valores-cartones', createValorCarton);
+  fastify.post('/api/master/valores-cartones', createValorCarton);
+  fastify.put('/master/valores-cartones/:id', updateValorCarton);
+  fastify.put('/api/master/valores-cartones/:id', updateValorCarton);
+  fastify.delete('/master/valores-cartones/:id', deleteValorCarton);
+  fastify.delete('/api/master/valores-cartones/:id', deleteValorCarton);
 
   // Drop Mesas (CECOM: Libro Drop de Mesas)
   fastify.get('/master/libros/:id/drop-mesas', getLibroDropMesas);

@@ -93,6 +93,11 @@
   import ContabilidadView from "./views/contabilidad/ContabilidadView.svelte";
   import NominaView from "./views/nomina/NominaView.svelte";
 
+  // Import BINGO Views
+  import ConfiguracionBingoView from "./views/bingo/ConfiguracionBingoView.svelte";
+  import OperacionBingoView from "./views/bingo/OperacionBingoView.svelte";
+  import OperacionBingoTrabajoView from "./views/bingo/OperacionBingoTrabajoView.svelte";
+
   // Import Modal & Model Stores / Controllers
   import ItemModal from "./components/modals/ItemModal.svelte";
   import DeleteModal from "./components/modals/DeleteModal.svelte";
@@ -534,6 +539,8 @@
     if (tab === "rrhh/marcajes" || tab === "marcajes") return "Marcajes";
     if (tab === "rrhh/cortes" || tab === "cortes") return "Cortes";
     if (tab === "rrhh/cortes/calculos" || tab === "cortes/calculos" || String(tab || '').startsWith("rrhh/cortes/calculos")) return "Reportes";
+    if (clean === "bingo/configuracion" || clean === "bingo/configuracionbingo" || clean === "configuracionbingo") return "Configuracion";
+    if (clean === "bingo/operacion" || clean.startsWith("bingo/operacion/") || clean === "bingo/operacionbingo" || clean === "operacionbingo") return "Operacion";
 
     if ($navMenuStore && Array.isArray($navMenuStore)) {
       for (const page of $navMenuStore) {
@@ -978,7 +985,7 @@
         class:corte-view-fluid={String($currentRouteStore || '').startsWith('rrhh/cortes/calculos') || String($currentRouteStore || '').startsWith('maquinas/maquinas/vista') || String($currentRouteStore || '').startsWith('maquinas/vista') || String($currentRouteStore || '').startsWith('erp') || String($currentRouteStore || '').startsWith('administrativo') || String($currentRouteStore || '').startsWith('contabilidad') || String($currentRouteStore || '').startsWith('contable') || String($currentRouteStore || '').startsWith('nomina')}
       >
         <!-- Page Title Header without breadcrumbs -->
-        {#if !String($currentRouteStore || '').startsWith('rrhh/cortes/calculos') && $currentRouteStore !== 'cortes/calculos' && !String($currentRouteStore || '').startsWith('cecom/libro/') && !String($currentRouteStore || '').startsWith('libro/') && !String($currentRouteStore || '').startsWith('maquinas/maquinas/vista') && !String($currentRouteStore || '').startsWith('maquinas/vista') && !String($currentRouteStore || '').startsWith('erp') && !String($currentRouteStore || '').startsWith('administrativo') && !String($currentRouteStore || '').startsWith('contabilidad') && !String($currentRouteStore || '').startsWith('contable') && !String($currentRouteStore || '').startsWith('nomina')}
+        {#if !String($currentRouteStore || '').startsWith('rrhh/cortes/calculos') && $currentRouteStore !== 'cortes/calculos' && !String($currentRouteStore || '').startsWith('cecom/libro/') && !String($currentRouteStore || '').startsWith('libro/') && !String($currentRouteStore || '').startsWith('bingo/operacion/') && !String($currentRouteStore || '').startsWith('maquinas/maquinas/vista') && !String($currentRouteStore || '').startsWith('maquinas/vista') && !String($currentRouteStore || '').startsWith('erp') && !String($currentRouteStore || '').startsWith('administrativo') && !String($currentRouteStore || '').startsWith('contabilidad') && !String($currentRouteStore || '').startsWith('contable') && !String($currentRouteStore || '').startsWith('nomina')}
           {@const currentTitle = getTabTitle($currentRouteStore)}
           {@const isConfM = String(currentTitle || '').toUpperCase().includes('CONF.M:') || String(currentTitle || '').toUpperCase().includes('CONF.M')}
           <div
@@ -1027,7 +1034,7 @@
                 <BaccaratSessionButton />
               {/if}
 
-              {#if !isBuiltInTab($currentRouteStore) && !$currentRouteStore.startsWith('herramientas') && $currentRouteStore !== 'otros/herramientas' && $currentRoutePermissionsStore.canAdd}
+              {#if !isBuiltInTab($currentRouteStore) && !$currentRouteStore.startsWith('herramientas') && $currentRouteStore !== 'otros/herramientas' && $currentRouteStore !== 'bingo/configuracion' && $currentRouteStore !== 'bingo/configuracionbingo' && $currentRouteStore !== 'configuracionbingo' && !String($currentRouteStore || '').startsWith('bingo/operacion/') && $currentRoutePermissionsStore.canAdd}
                 {#if $currentRouteStore === 'configuracion/maquinas' || $currentRouteStore === 'maquinas' || $currentRouteStore === 'maquinas/maquinas'}
                   <button
                     on:click={triggerGlobalBatchCreateModal}
@@ -1325,6 +1332,14 @@
           <NominaView />
         {:else if String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "erp"}
           <AdministrativoView />
+
+          <!-- BINGO Module Views -->
+        {:else if String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "bingo/configuracion" || String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "bingo/configuracionbingo" || String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "configuracionbingo"}
+          <ConfiguracionBingoView />
+        {:else if String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '').startsWith("bingo/operacion/")}
+          <OperacionBingoTrabajoView />
+        {:else if String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "bingo/operacion" || String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "bingo/operacionbingo" || String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '') === "operacionbingo"}
+          <OperacionBingoView />
         {:else}
           <!-- Generic Fallback DataTableView -->
           <DataTableView

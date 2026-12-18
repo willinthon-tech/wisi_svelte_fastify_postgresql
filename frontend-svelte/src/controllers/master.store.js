@@ -62,7 +62,9 @@ const ROUTE_ALIASES = {
   'excepciones': 'configuracion/excepciones',
   'fechas-patrias': 'configuracion/fechas-patrias',
   'herramientas/scoreboard-baccarat': 'herramientas',
-  'otros/herramientas': 'herramientas'
+  'otros/herramientas': 'herramientas',
+  'configuracionbingo': 'bingo/configuracion',
+  'operacionbingo': 'bingo/operacion'
 };
 
 const NON_MODULE_ROUTES = [
@@ -87,6 +89,10 @@ export function normalizeModuleRoute(route) {
   
   if (clean.startsWith('cecom/libro') || clean.startsWith('libro') || /^\d+(\/|$)/.test(clean)) {
     return 'cecom/libro';
+  }
+
+  if (clean.startsWith('bingo/operacion')) {
+    return 'bingo/operacion';
   }
 
   if (clean.startsWith('herramientas') || clean.startsWith('otros/herramientas')) {
@@ -320,7 +326,7 @@ export async function loadMasterStoresFromBackend(force = false) {
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
       let qUrl = `/api/master/${entityName}?limit=all`;
-      const isEntityWithSalas = ['empleados', 'dispositivos', 'mesas', 'llaves', 'libros', 'marcajes'].includes(entityName);
+      const isEntityWithSalas = ['empleados', 'dispositivos', 'mesas', 'llaves', 'libros', 'libros-bingo', 'marcajes'].includes(entityName);
       if (isEntityWithSalas) {
         const assignedSalas = getActiveUserAssignedSalaUuids();
         if (assignedSalas && assignedSalas.length > 0) {
@@ -402,6 +408,7 @@ export async function loadMasterStoresFromBackend(force = false) {
     ['mesas', masterMesasStore, 'mesas'],
     ['llaves', masterLlavesStore, 'llaves'],
     ['libros', masterLibrosStore, 'libros'],
+    ['libros-bingo', masterLibrosBingoStore, 'libros_bingo'],
     ['estados', masterEstadosStore, 'estados'],
     ['sociedades', masterSociedadesStore, 'sociedades'],
     ['valores', masterValoresStore, 'valores'],
@@ -506,6 +513,7 @@ export async function syncMasterStoresDelta() {
       'dispositivos': { store: masterDispositivosStore, local: 'dispositivos' },
       'usuarios': { store: masterUsuariosStore, local: 'usuarios' },
       'libros': { store: masterLibrosStore, local: 'libros' },
+      'libros_bingo': { store: masterLibrosBingoStore, local: 'libros_bingo' },
       'cortes': { store: masterCortesStore, local: 'cortes' },
       'maquinas': { store: masterMaquinasStore, local: 'maquinas' }
     };
@@ -827,6 +835,7 @@ export const masterJuegosStore = writable(loadStore('juegos_v1', []));
 export const masterMesasStore = writable(loadStore('mesas_v1', []));
 export const masterLlavesStore = writable(loadStore('llaves_v1', []));
 export const masterLibrosStore = writable(loadStore('libros_v1', []));
+export const masterLibrosBingoStore = writable(loadStore('libros_bingo_v1', []));
 
 masterDepartamentosStore.subscribe(val => saveStore('departamentos_v1', val));
 masterAreasStore.subscribe(val => saveStore('areas_v1', val));
@@ -836,6 +845,7 @@ masterJuegosStore.subscribe(val => saveStore('juegos_v1', val));
 masterMesasStore.subscribe(val => saveStore('mesas_v1', val));
 masterLlavesStore.subscribe(val => saveStore('llaves_v1', val));
 masterLibrosStore.subscribe(val => saveStore('libros_v1', val));
+masterLibrosBingoStore.subscribe(val => saveStore('libros_bingo_v1', val));
 
 export const masterDepartamentosActions = createMasterEntityActions(masterDepartamentosStore, 'departamentos');
 export const masterAreasActions = createMasterEntityActions(masterAreasStore, 'areas');
@@ -843,6 +853,7 @@ export const masterCargosActions = createMasterEntityActions(masterCargosStore, 
 export const masterEmpleadosActions = createMasterEntityActions(masterEmpleadosStore, 'empleados');
 export const masterJuegosActions = createMasterEntityActions(masterJuegosStore, 'juegos');
 export const masterLibrosActions = createMasterEntityActions(masterLibrosStore, 'libros');
+export const masterLibrosBingoActions = createMasterEntityActions(masterLibrosBingoStore, 'libros-bingo');
 export const masterMesasActions = {
   ...createMasterEntityActions(masterMesasStore, 'mesas'),
   restore: async (id) => {

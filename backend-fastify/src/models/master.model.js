@@ -9053,6 +9053,643 @@ export async function deleteLibroModel(id) {
   return await deleteEntityDynamic('libros', 'libro', id);
 }
 
+// ==========================================
+// --- LIBROS BINGO (BINGO: OPERACION) ---
+// ==========================================
+
+export async function getLibrosBingoFilterOptionsModel(options = {}) {
+  if (!isPgConnected || !sql) {
+    return {
+      success: true,
+      data: { salas: [] }
+    };
+  }
+
+  const condsSalas = buildLibroConditions({ ...options, skipSalas: true });
+  condsSalas.push(sql`COALESCE(l.is_deleted, false) = false`);
+  const whereSalas = condsSalas.length > 0 ? sql`WHERE ${condsSalas.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
+
+  const uSalas = toUuidArray(options.userSalaIds || options.userSalaUuids);
+  let allSalas;
+  if (uSalas.length > 0) {
+    allSalas = await sql`
+      SELECT s.uuid, s.uuid AS id, s.nombre
+      FROM salas s
+      LEFT JOIN grupo_salas gs ON s.grupo_uuid = gs.uuid
+      WHERE s.uuid = ANY(${uSalas}) AND (gs.nombre IS NULL OR LOWER(gs.nombre) NOT LIKE '%galp%')
+      ORDER BY s.nombre ASC
+    `;
+  } else {
+    allSalas = await sql`
+      SELECT s.uuid, s.uuid AS id, s.nombre
+      FROM salas s
+      LEFT JOIN grupo_salas gs ON s.grupo_uuid = gs.uuid
+      WHERE (gs.nombre IS NULL OR LOWER(gs.nombre) NOT LIKE '%galp%')
+      ORDER BY s.nombre ASC
+    `;
+  }
+
+  const countsSalasRes = await sql`
+    SELECT l.sala_uuid AS id, l.sala_uuid AS uuid, COUNT(l.uuid)::int AS count
+    FROM libros_bingo l
+    LEFT JOIN salas s ON l.sala_uuid = s.uuid
+    ${whereSalas}
+    GROUP BY l.sala_uuid
+  `;
+  const countSalasMap = new Map(countsSalasRes.map(r => [r.uuid, r.count]));
+  const activeSalas = new Set(toUuidArray(options.salaIds || options.salaUuids));
+
+  const salas = allSalas
+    .map(s => ({
+      id: s.uuid,
+      uuid: s.uuid,
+      nombre: s.nombre,
+      count: countSalasMap.get(s.uuid) || 0
+    }))
+    .filter(s => s.count > 0 || activeSalas.has(s.uuid))
+    .sort((a, b) => b.count - a.count);
+
+  return {
+    success: true,
+    data: {
+      salas
+    }
+  };
+}
+
+export async function getLibrosBingoModel(params = {}) {
+  if (!isPgConnected || !sql) {
+    let list = inMemoryData.libros_bingo || [];
+    return { success: true, data: list, total: list.length, page: 1, limit: 10, totalPages: 1 };
+  }
+  const page = Math.max(1, Number(params.page) || 1);
+  const hasLimit = params.limit !== undefined && String(params.limit).toLowerCase() !== 'all' && Number(params.limit) > 0;
+  const limit = hasLimit ? Number(params.limit) : 0;
+  const offset = hasLimit ? (page - 1) * limit : 0;
+  const search = String(params.search || '').trim().toLowerCase();
+  const sortBy = params.sortBy || 'descripcion';
+  const sortDir = (params.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+
+  const userSalaIds = toUuidArray(params.user_sala_ids || params.user_sala_uuids || params.userSalaIds);
+  const salaIds = toUuidArray(params.sala_ids || params.sala_uuids || params.salaIds);
+
+  const conds = buildLibroConditions({
+    userSalaIds,
+    salaIds,
+    search
+  });
+  conds.push(sql`COALESCE(l.is_deleted, false) = false`);
+
+  const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
+
+  const allowedSortColumns = {
+    'id': 'l.created_at',
+    'uuid': 'l.created_at',
+    'created_at': 'l.created_at',
+    'descripcion': 'l.descripcion',
+    'sala_nombre': 's.nombre'
+  };
+
+  const orderCol = allowedSortColumns[sortBy] || 'l.created_at';
+
+  const countRes = await sql`
+    SELECT COUNT(l.uuid)::int AS total
+    FROM libros_bingo l
+    LEFT JOIN salas s ON l.sala_uuid = s.uuid
+    ${where}
+  `;
+  const total = countRes[0]?.total || 0;
+
+  const orderClause = sql.unsafe(`ORDER BY ${orderCol} ${sortDir}, l.created_at DESC, l.uuid DESC`);
+
+  const selectCols = sql`
+    SELECT
+      l.uuid,
+      l.uuid AS id,
+      l.descripcion,
+      COALESCE(l.active, 1) AS active,
+      l.sala_uuid,
+      l.sala_uuid AS sala_id,
+      s.nombre AS sala_nombre,
+      s.nombre_comercial AS sala_nombre_comercial,
+      l.created_at,
+      l.updated_at
+    FROM libros_bingo l
+    LEFT JOIN salas s ON l.sala_uuid = s.uuid
+  `;
+
+  let data;
+  if (limit > 0) {
+    data = await sql`
+      ${selectCols}
+      ${where}
+      ${orderClause}
+      LIMIT ${limit} OFFSET ${offset}
+    `;
+  } else {
+    data = await sql`
+      ${selectCols}
+      ${where}
+      ${orderClause}
+    `;
+  }
+
+  const totalPages = limit > 0 ? Math.ceil(total / limit) : 1;
+  return { success: true, data, total, page, limit, totalPages };
+}
+
+export async function getLibroBingoByIdModel(id) {
+  if (!id) return { success: false, error: 'ID de libro de bingo inválido' };
+  const target = String(id).trim();
+
+  if (isPgConnected && sql) {
+    if (isUuid(target)) {
+      const rows = await sql`
+        SELECT
+          l.uuid,
+          l.uuid AS id,
+          l.descripcion,
+          COALESCE(l.active, 1) AS active,
+          l.sala_uuid,
+          l.sala_uuid AS sala_id,
+          s.nombre AS sala_nombre,
+          s.nombre_comercial AS sala_nombre_comercial,
+          l.created_at,
+          l.updated_at
+        FROM libros_bingo l
+        LEFT JOIN salas s ON l.sala_uuid = s.uuid
+        WHERE l.uuid = ${target}::uuid
+          AND COALESCE(l.is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (rows && rows.length > 0) {
+        return { success: true, data: rows[0] };
+      }
+    }
+  } else {
+    const found = (inMemoryData.libros_bingo || []).find(l => String(l.uuid) === target || String(l.id) === target);
+    if (found) {
+      return { success: true, data: found };
+    }
+  }
+  return { success: false, error: 'Libro de bingo no encontrado' };
+}
+
+export async function createLibroBingoModel(data) {
+  const cleanDesc = (data.descripcion || '').trim();
+  if (!cleanDesc) throw new Error('La fecha del libro de bingo es obligatoria');
+  const salaIdRaw = data.sala_uuid || data.sala_id;
+  if (!salaIdRaw) throw new Error('Debe seleccionar una sala para el libro de bingo');
+
+  const targetSalaUuid = String(salaIdRaw).trim();
+  if (!isUuid(targetSalaUuid)) throw new Error('UUID de sala inválido');
+  const libroUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+
+  if (isPgConnected && sql) {
+    const existing = await sql`
+      SELECT
+        l.*,
+        l.uuid AS id,
+        l.sala_uuid AS sala_id,
+        s.nombre AS sala_nombre,
+        s.nombre_comercial AS sala_nombre_comercial
+      FROM libros_bingo l
+      LEFT JOIN salas s ON l.sala_uuid = s.uuid
+      WHERE COALESCE(l.is_deleted, false) = false
+        AND (
+          l.uuid = ${libroUuid}::uuid
+          OR (LOWER(TRIM(l.descripcion)) = LOWER(${cleanDesc}) AND l.sala_uuid = ${targetSalaUuid}::uuid)
+        )
+      LIMIT 1
+    `;
+    if (existing.length > 0) {
+      return existing[0];
+    }
+
+    const rows = await sql`
+      INSERT INTO libros_bingo (uuid, descripcion, sala_uuid)
+      VALUES (${libroUuid}::uuid, ${cleanDesc}, ${targetSalaUuid}::uuid)
+      ON CONFLICT (uuid) DO UPDATE SET
+        descripcion = EXCLUDED.descripcion,
+        is_deleted = false,
+        deleted_at = NULL,
+        updated_at = NOW()
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const created = rows[0];
+    if (created) {
+      const salaRows = await sql`SELECT nombre, nombre_comercial FROM salas WHERE uuid = ${targetSalaUuid}::uuid LIMIT 1`;
+      if (salaRows[0]) {
+        created.sala_nombre = salaRows[0].nombre;
+        created.sala_nombre_comercial = salaRows[0].nombre_comercial;
+      }
+    }
+    return created;
+  } else {
+    const cleanLower = cleanDesc.toLowerCase();
+    const existing = (inMemoryData.libros_bingo || []).find(m =>
+      (m.descripcion || '').trim().toLowerCase() === cleanLower &&
+      m.sala_uuid === targetSalaUuid
+    );
+    if (existing) {
+      throw new Error(`Ya existe un libro de bingo registrado con la fecha "${cleanDesc}" en esta sala`);
+    }
+    const newLibro = {
+      id: libroUuid,
+      uuid: libroUuid,
+      descripcion: cleanDesc,
+      sala_id: targetSalaUuid,
+      sala_uuid: targetSalaUuid,
+      active: 1,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    inMemoryData.libros_bingo = inMemoryData.libros_bingo || [];
+    inMemoryData.libros_bingo.unshift(newLibro);
+    return newLibro;
+  }
+}
+
+export async function updateLibroBingoModel(id, data) {
+  if (!id) throw new Error('ID inválido');
+  const targetUuid = String(id).trim();
+  if (!isUuid(targetUuid)) throw new Error('UUID inválido');
+
+  const cleanDesc = data.descripcion !== undefined ? String(data.descripcion).trim() : null;
+  const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
+  const targetSalaUuid = (salaIdRaw !== undefined && salaIdRaw && isUuid(salaIdRaw)) ? String(salaIdRaw).trim() : null;
+
+  if (isPgConnected && sql) {
+    let currentSalaUuid = targetSalaUuid;
+    if (!currentSalaUuid && cleanDesc) {
+      const cur = await sql`
+        SELECT sala_uuid FROM libros_bingo
+        WHERE uuid = ${targetUuid}::uuid
+        LIMIT 1
+      `;
+      if (cur.length > 0) {
+        currentSalaUuid = cur[0].sala_uuid;
+      }
+    }
+
+    if (cleanDesc && currentSalaUuid) {
+      const existing = await sql`
+        SELECT uuid FROM libros_bingo
+        WHERE LOWER(TRIM(descripcion)) = LOWER(${cleanDesc})
+          AND sala_uuid = ${currentSalaUuid}::uuid
+          AND uuid != ${targetUuid}::uuid
+          AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (existing.length > 0) {
+        throw new Error(`Ya existe otro libro de bingo registrado con la fecha "${cleanDesc}" en esta sala`);
+      }
+    }
+
+    const rows = await sql`
+      UPDATE libros_bingo
+      SET
+        descripcion = COALESCE(${cleanDesc}, descripcion),
+        sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
+        updated_at = CURRENT_TIMESTAMP
+      WHERE uuid = ${targetUuid}::uuid
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const updated = rows[0];
+    if (updated && updated.sala_uuid) {
+      const salaRows = await sql`SELECT nombre, nombre_comercial FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
+      if (salaRows[0]) {
+        updated.sala_nombre = salaRows[0].nombre;
+        updated.sala_nombre_comercial = salaRows[0].nombre_comercial;
+      }
+    }
+    return updated;
+  } else {
+    const idx = (inMemoryData.libros_bingo || []).findIndex(m => m.uuid === targetUuid);
+    if (idx !== -1) {
+      inMemoryData.libros_bingo[idx] = { ...inMemoryData.libros_bingo[idx], ...data, updated_at: new Date().toISOString() };
+      return inMemoryData.libros_bingo[idx];
+    }
+    return null;
+  }
+}
+
+export async function deleteLibroBingoModel(id) {
+  return await deleteEntityDynamic('libros_bingo', 'libro de bingo', id);
+}
+
+// ==========================================
+// --- RANGOS DE BINGO (BINGO: CONFIGURACION) ---
+// ==========================================
+
+export async function getRangosBingoModel(params = {}) {
+  const salaUuid = (params.sala_uuid || params.sala_id || '').trim();
+  const userSalaIds = toUuidArray(params.user_sala_ids || params.user_sala_uuids || params.userSalaIds);
+  const search = String(params.search || '').trim().toLowerCase();
+
+  if (!isPgConnected || !sql) {
+    let list = inMemoryData.rangos_bingo || [];
+    if (salaUuid) list = list.filter(x => String(x.sala_uuid) === salaUuid);
+    return { success: true, data: list, total: list.length };
+  }
+
+  const conds = [sql`COALESCE(rb.is_deleted, false) = false`];
+  if (salaUuid && isUuid(salaUuid)) {
+    conds.push(sql`rb.sala_uuid = ${salaUuid}::uuid`);
+  }
+  if (userSalaIds.length > 0) {
+    conds.push(sql`rb.sala_uuid = ANY(${userSalaIds})`);
+  }
+  if (search) {
+    const term = `%${search}%`;
+    conds.push(sql`(LOWER(COALESCE(rb.nombre, '')) LIKE ${term} OR LOWER(COALESCE(s.nombre, '')) LIKE ${term})`);
+  }
+
+  const where = sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}`;
+  const data = await sql`
+    SELECT
+      rb.uuid,
+      rb.uuid AS id,
+      rb.nombre,
+      rb.sala_uuid,
+      rb.sala_uuid AS sala_id,
+      s.nombre AS sala_nombre,
+      COALESCE(rb.active, 1) AS active,
+      rb.created_at,
+      rb.updated_at
+    FROM rangos_bingo rb
+    LEFT JOIN salas s ON rb.sala_uuid = s.uuid
+    ${where}
+    ORDER BY rb.nombre ASC, rb.created_at ASC
+  `;
+
+  return { success: true, data, total: data.length };
+}
+
+export async function createRangoBingoModel(data) {
+  const cleanNombre = String(data.nombre || '').trim();
+  if (!cleanNombre) throw new Error('El nombre del rango es obligatorio');
+  const salaIdRaw = data.sala_uuid || data.sala_id;
+  if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) throw new Error('Debe seleccionar una sala válida');
+  const targetSalaUuid = String(salaIdRaw).trim();
+  const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+
+  if (isPgConnected && sql) {
+    const dup = await sql`
+      SELECT uuid FROM rangos_bingo
+      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanNombre})
+        AND sala_uuid = ${targetSalaUuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+      LIMIT 1
+    `;
+    if (dup.length > 0) {
+      throw new Error(`Ya existe un rango llamado "${cleanNombre}" en esta sala`);
+    }
+
+    const rows = await sql`
+      INSERT INTO rangos_bingo (uuid, nombre, sala_uuid)
+      VALUES (${newUuid}::uuid, ${cleanNombre}, ${targetSalaUuid}::uuid)
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const created = rows[0];
+    if (created) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${targetSalaUuid}::uuid LIMIT 1`;
+      if (salaRows[0]) created.sala_nombre = salaRows[0].nombre;
+    }
+    return created;
+  }
+
+  const item = {
+    id: newUuid,
+    uuid: newUuid,
+    nombre: cleanNombre,
+    sala_uuid: targetSalaUuid,
+    sala_id: targetSalaUuid,
+    active: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+  inMemoryData.rangos_bingo = inMemoryData.rangos_bingo || [];
+  inMemoryData.rangos_bingo.push(item);
+  return item;
+}
+
+export async function updateRangoBingoModel(id, data) {
+  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de rango inválido');
+  const targetUuid = String(id).trim();
+  const cleanNombre = data.nombre !== undefined ? String(data.nombre).trim() : null;
+  if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del rango es obligatorio');
+  const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
+  const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
+
+  if (isPgConnected && sql) {
+    let checkSalaUuid = targetSalaUuid;
+    if (!checkSalaUuid) {
+      const cur = await sql`SELECT sala_uuid FROM rangos_bingo WHERE uuid = ${targetUuid}::uuid LIMIT 1`;
+      if (cur[0]) checkSalaUuid = cur[0].sala_uuid;
+    }
+
+    if (cleanNombre && checkSalaUuid) {
+      const dup = await sql`
+        SELECT uuid FROM rangos_bingo
+        WHERE LOWER(TRIM(nombre)) = LOWER(${cleanNombre})
+          AND sala_uuid = ${checkSalaUuid}::uuid
+          AND uuid != ${targetUuid}::uuid
+          AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (dup.length > 0) {
+        throw new Error(`Ya existe otro rango llamado "${cleanNombre}" en esta sala`);
+      }
+    }
+
+    const rows = await sql`
+      UPDATE rangos_bingo
+      SET
+        nombre = COALESCE(${cleanNombre}, nombre),
+        sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
+        updated_at = CURRENT_TIMESTAMP
+      WHERE uuid = ${targetUuid}::uuid
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const updated = rows[0];
+    if (updated && updated.sala_uuid) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
+      if (salaRows[0]) updated.sala_nombre = salaRows[0].nombre;
+    }
+    return updated;
+  }
+
+  return null;
+}
+
+export async function deleteRangoBingoModel(id) {
+  return await deleteEntityDynamic('rangos_bingo', 'rango de bingo', id);
+}
+
+// ==========================================
+// --- VALORES CARTONES (BINGO: CONFIGURACION) ---
+// ==========================================
+
+export async function getValoresCartonesModel(params = {}) {
+  const salaUuid = (params.sala_uuid || params.sala_id || '').trim();
+  const userSalaIds = toUuidArray(params.user_sala_ids || params.user_sala_uuids || params.userSalaIds);
+  const search = String(params.search || '').trim().toLowerCase();
+
+  if (!isPgConnected || !sql) {
+    let list = inMemoryData.valores_cartones || [];
+    if (salaUuid) list = list.filter(x => String(x.sala_uuid) === salaUuid);
+    return { success: true, data: list, total: list.length };
+  }
+
+  const conds = [sql`COALESCE(vc.is_deleted, false) = false`];
+  if (salaUuid && isUuid(salaUuid)) {
+    conds.push(sql`vc.sala_uuid = ${salaUuid}::uuid`);
+  }
+  if (userSalaIds.length > 0) {
+    conds.push(sql`vc.sala_uuid = ANY(${userSalaIds})`);
+  }
+  if (search) {
+    const term = `%${search}%`;
+    conds.push(sql`(LOWER(COALESCE(vc.nombre, '')) LIKE ${term} OR LOWER(COALESCE(s.nombre, '')) LIKE ${term})`);
+  }
+
+  const where = sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}`;
+  const data = await sql`
+    SELECT
+      vc.uuid,
+      vc.uuid AS id,
+      vc.nombre,
+      vc.valor_real,
+      vc.valor_alka,
+      vc.sala_uuid,
+      vc.sala_uuid AS sala_id,
+      s.nombre AS sala_nombre,
+      COALESCE(vc.active, 1) AS active,
+      vc.created_at,
+      vc.updated_at
+    FROM valores_cartones vc
+    LEFT JOIN salas s ON vc.sala_uuid = s.uuid
+    ${where}
+    ORDER BY vc.nombre ASC, vc.created_at ASC
+  `;
+
+  return { success: true, data, total: data.length };
+}
+
+export async function createValorCartonModel(data) {
+  const cleanNombre = String(data.nombre || '').trim();
+  if (!cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
+  const salaIdRaw = data.sala_uuid || data.sala_id;
+  if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) throw new Error('Debe seleccionar una sala válida');
+  const targetSalaUuid = String(salaIdRaw).trim();
+  const valorReal = Number(data.valor_real ?? 0);
+  const valorAlka = Number(data.valor_alka ?? 0);
+  if (Number.isNaN(valorReal) || valorReal < 0) throw new Error('Valor real inválido');
+  if (Number.isNaN(valorAlka) || valorAlka < 0) throw new Error('Valor alka inválido');
+  const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+
+  if (isPgConnected && sql) {
+    const dup = await sql`
+      SELECT uuid FROM valores_cartones
+      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanNombre})
+        AND sala_uuid = ${targetSalaUuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+      LIMIT 1
+    `;
+    if (dup.length > 0) {
+      throw new Error(`Ya existe un valor llamado "${cleanNombre}" en esta sala`);
+    }
+
+    const rows = await sql`
+      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, sala_uuid)
+      VALUES (${newUuid}::uuid, ${cleanNombre}, ${valorReal}, ${valorAlka}, ${targetSalaUuid}::uuid)
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const created = rows[0];
+    if (created) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${targetSalaUuid}::uuid LIMIT 1`;
+      if (salaRows[0]) created.sala_nombre = salaRows[0].nombre;
+    }
+    return created;
+  }
+
+  const item = {
+    id: newUuid,
+    uuid: newUuid,
+    nombre: cleanNombre,
+    valor_real: valorReal,
+    valor_alka: valorAlka,
+    sala_uuid: targetSalaUuid,
+    sala_id: targetSalaUuid,
+    active: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+  inMemoryData.valores_cartones = inMemoryData.valores_cartones || [];
+  inMemoryData.valores_cartones.push(item);
+  return item;
+}
+
+export async function updateValorCartonModel(id, data) {
+  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de valor inválido');
+  const targetUuid = String(id).trim();
+  const cleanNombre = data.nombre !== undefined ? String(data.nombre).trim() : null;
+  if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
+  const valorReal = data.valor_real !== undefined ? Number(data.valor_real) : null;
+  const valorAlka = data.valor_alka !== undefined ? Number(data.valor_alka) : null;
+  if (valorReal !== null && (Number.isNaN(valorReal) || valorReal < 0)) throw new Error('Valor real inválido');
+  if (valorAlka !== null && (Number.isNaN(valorAlka) || valorAlka < 0)) throw new Error('Valor alka inválido');
+  const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
+  const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
+
+  if (isPgConnected && sql) {
+    let checkSalaUuid = targetSalaUuid;
+    if (!checkSalaUuid) {
+      const cur = await sql`SELECT sala_uuid FROM valores_cartones WHERE uuid = ${targetUuid}::uuid LIMIT 1`;
+      if (cur[0]) checkSalaUuid = cur[0].sala_uuid;
+    }
+
+    if (cleanNombre && checkSalaUuid) {
+      const dup = await sql`
+        SELECT uuid FROM valores_cartones
+        WHERE LOWER(TRIM(nombre)) = LOWER(${cleanNombre})
+          AND sala_uuid = ${checkSalaUuid}::uuid
+          AND uuid != ${targetUuid}::uuid
+          AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (dup.length > 0) {
+        throw new Error(`Ya existe otro valor llamado "${cleanNombre}" en esta sala`);
+      }
+    }
+
+    const rows = await sql`
+      UPDATE valores_cartones
+      SET
+        nombre = COALESCE(${cleanNombre}, nombre),
+        valor_real = COALESCE(${valorReal}, valor_real),
+        valor_alka = COALESCE(${valorAlka}, valor_alka),
+        sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
+        updated_at = CURRENT_TIMESTAMP
+      WHERE uuid = ${targetUuid}::uuid
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const updated = rows[0];
+    if (updated && updated.sala_uuid) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
+      if (salaRows[0]) updated.sala_nombre = salaRows[0].nombre;
+    }
+    return updated;
+  }
+
+  return null;
+}
+
+export async function deleteValorCartonModel(id) {
+  return await deleteEntityDynamic('valores_cartones', 'valor de cartón', id);
+}
+
 // --- DROP DE MESAS (CECOM: LIBRO DROP) ---
 export async function getLibroDropMesasModel(libroId, multisalaUuid = null) {
   if (!libroId) return [];
