@@ -53,6 +53,7 @@ import {
   getLibrosBingoModel, getLibroBingoByIdModel, getLibrosBingoFilterOptionsModel, createLibroBingoModel, updateLibroBingoModel, deleteLibroBingoModel,
   getRangosBingoModel, createRangoBingoModel, updateRangoBingoModel, deleteRangoBingoModel,
   getValoresCartonesModel, createValorCartonModel, updateValorCartonModel, deleteValorCartonModel,
+  getSubeYBajaLibroBingoModel, createSubeYBajaLibroBingoModel, updateSubeYBajaLibroBingoModel, deleteSubeYBajaLibroBingoModel,
   getDeltaSyncModel
 } from '../models/master.model.js';
 import { broadcastMasterSync, broadcastSystemVersionUpdate, broadcastLibroUpdate } from '../config/websocket.js';
@@ -2220,6 +2221,56 @@ export async function deleteValorCarton(request, reply) {
     const { id } = request.params;
     const result = await deleteValorCartonModel(id);
     try { broadcastMasterSync('valores_cartones', 'delete', { id }); } catch (e) {}
+    return reply.send(result);
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+// =========================================================================
+// 🎱 SUBE Y BAJA LIBRO BINGO (BINGO: OPERACION)
+// =========================================================================
+
+export async function getSubeYBajaLibroBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const data = await getSubeYBajaLibroBingoModel(id);
+    return reply.send({ success: true, data });
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function createSubeYBajaLibroBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const body = parseBody(request.body);
+    const result = await createSubeYBajaLibroBingoModel({ ...body, libro_bingo_uuid: id });
+    try { broadcastLibroUpdate({ libroId: id, modulo: 'sube_y_baja_bingo', action: 'create', data: result }); } catch (e) {}
+    return reply.status(201).send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function updateSubeYBajaLibroBingo(request, reply) {
+  try {
+    const { id, rowId } = request.params;
+    const body = parseBody(request.body);
+    const result = await updateSubeYBajaLibroBingoModel(rowId, id, body);
+    try { broadcastLibroUpdate({ libroId: id, modulo: 'sube_y_baja_bingo', action: 'update', data: result }); } catch (e) {}
+    return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function deleteSubeYBajaLibroBingo(request, reply) {
+  try {
+    const { id, rowId } = request.params;
+    const result = await deleteSubeYBajaLibroBingoModel(rowId);
+    try { broadcastLibroUpdate({ libroId: id, modulo: 'sube_y_baja_bingo', action: 'delete', data: { id: rowId } }); } catch (e) {}
     return reply.send(result);
   } catch (err) {
     return reply.status(400).send({ success: false, error: err.message });

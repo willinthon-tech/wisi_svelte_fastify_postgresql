@@ -9690,6 +9690,233 @@ export async function deleteValorCartonModel(id) {
   return await deleteEntityDynamic('valores_cartones', 'valor de cartón', id);
 }
 
+// ==========================================
+// --- SUBE Y BAJA LIBRO BINGO (BINGO: OPERACION) ---
+// ==========================================
+
+export async function getSubeYBajaLibroBingoModel(libroBingoId) {
+  if (!libroBingoId || !isUuid(String(libroBingoId).trim())) {
+    return [];
+  }
+  const targetLibroUuid = String(libroBingoId).trim();
+
+  if (!isPgConnected || !sql) {
+    return (inMemoryData.sube_y_baja_libro_bingo || []).filter(
+      (r) => String(r.libro_bingo_uuid) === targetLibroUuid && !r.is_deleted
+    );
+  }
+
+  return await sql`
+    SELECT
+      sb.uuid,
+      sb.uuid AS id,
+      sb.libro_bingo_uuid,
+      sb.rango_bingo_uuid,
+      rb.nombre AS rango_nombre,
+      sb.inicio,
+      sb.fin,
+      sb.cierre_inicio,
+      sb.cierre_fin,
+      sb.orden,
+      COALESCE(sb.active, 1) AS active,
+      sb.created_at,
+      sb.updated_at
+    FROM sube_y_baja_libro_bingo sb
+    LEFT JOIN rangos_bingo rb ON sb.rango_bingo_uuid = rb.uuid
+    WHERE sb.libro_bingo_uuid = ${targetLibroUuid}::uuid
+      AND COALESCE(sb.is_deleted, false) = false
+    ORDER BY COALESCE(sb.orden, 0) ASC, sb.created_at ASC, sb.uuid ASC
+  `;
+}
+
+export async function createSubeYBajaLibroBingoModel(data) {
+  const libroIdRaw = data.libro_bingo_uuid || data.libro_bingo_id || data.libro_id;
+  if (!libroIdRaw || !isUuid(String(libroIdRaw).trim())) {
+    throw new Error('UUID de libro de bingo inválido');
+  }
+  const targetLibroUuid = String(libroIdRaw).trim();
+
+  if (data.inicio === undefined || data.inicio === null || String(data.inicio).trim() === '') {
+    throw new Error('El campo Inicio es obligatorio');
+  }
+  if (data.fin === undefined || data.fin === null || String(data.fin).trim() === '') {
+    throw new Error('El campo Fin es obligatorio');
+  }
+
+  const inicioNum = Math.trunc(Number(data.inicio));
+  const finNum = Math.trunc(Number(data.fin));
+  if (Number.isNaN(inicioNum) || Number.isNaN(finNum)) {
+    throw new Error('Inicio y Fin deben ser números válidos');
+  }
+  if (inicioNum > finNum) {
+    throw new Error('Inicio no puede ser mayor a Fin');
+  }
+
+  const hasCierreInicio = data.cierre_inicio !== undefined && data.cierre_inicio !== null && String(data.cierre_inicio).trim() !== '';
+  const hasCierreFin = data.cierre_fin !== undefined && data.cierre_fin !== null && String(data.cierre_fin).trim() !== '';
+  const cierreInicioNum = hasCierreInicio ? Math.trunc(Number(data.cierre_inicio)) : null;
+  const cierreFinNum = hasCierreFin ? Math.trunc(Number(data.cierre_fin)) : null;
+
+  if ((hasCierreInicio && Number.isNaN(cierreInicioNum)) || (hasCierreFin && Number.isNaN(cierreFinNum))) {
+    throw new Error('Cierre Inicio y Cierre Fin deben ser números válidos');
+  }
+  if (cierreFinNum !== null && cierreInicioNum === null) {
+    throw new Error('Debe indicar Cierre Inicio antes de Cierre Fin');
+  }
+  if (cierreInicioNum !== null && cierreFinNum !== null && cierreInicioNum > cierreFinNum) {
+    throw new Error('Cierre Inicio no puede ser mayor a Cierre Fin');
+  }
+
+  const rangoRaw = data.rango_bingo_uuid || data.rango_uuid || null;
+  const targetRangoUuid = (rangoRaw && isUuid(String(rangoRaw).trim())) ? String(rangoRaw).trim() : null;
+  const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+
+  if (isPgConnected && sql) {
+    const maxRes = await sql`
+      SELECT COALESCE(MAX(orden), 0) + 1 AS next_orden
+      FROM sube_y_baja_libro_bingo
+      WHERE libro_bingo_uuid = ${targetLibroUuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+    `;
+    const nextOrden = maxRes[0]?.next_orden || 1;
+
+    const rows = await sql`
+      INSERT INTO sube_y_baja_libro_bingo (
+        uuid, libro_bingo_uuid, rango_bingo_uuid, inicio, fin, cierre_inicio, cierre_fin, orden
+      )
+      VALUES (
+        ${newUuid}::uuid,
+        ${targetLibroUuid}::uuid,
+        ${targetRangoUuid ? sql`${targetRangoUuid}::uuid` : sql`NULL`},
+        ${inicioNum},
+        ${finNum},
+        ${cierreInicioNum},
+        ${cierreFinNum},
+        ${nextOrden}
+      )
+      RETURNING *, uuid AS id
+    `;
+    const created = rows[0];
+    if (created && created.rango_bingo_uuid) {
+      const rRows = await sql`SELECT nombre FROM rangos_bingo WHERE uuid = ${created.rango_bingo_uuid}::uuid LIMIT 1`;
+      if (rRows[0]) created.rango_nombre = rRows[0].nombre;
+    }
+    return created;
+  }
+
+  const item = {
+    id: newUuid,
+    uuid: newUuid,
+    libro_bingo_uuid: targetLibroUuid,
+    rango_bingo_uuid: targetRangoUuid,
+    inicio: inicioNum,
+    fin: finNum,
+    cierre_inicio: cierreInicioNum,
+    cierre_fin: cierreFinNum,
+    orden: (inMemoryData.sube_y_baja_libro_bingo || []).length + 1,
+    active: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+  inMemoryData.sube_y_baja_libro_bingo = inMemoryData.sube_y_baja_libro_bingo || [];
+  inMemoryData.sube_y_baja_libro_bingo.push(item);
+  return item;
+}
+
+export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) {
+  if (!rowId || !isUuid(String(rowId).trim())) {
+    throw new Error('UUID de registro inválido');
+  }
+  const targetUuid = String(rowId).trim();
+
+  if (isPgConnected && sql) {
+    const curRows = await sql`
+      SELECT * FROM sube_y_baja_libro_bingo
+      WHERE uuid = ${targetUuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+      LIMIT 1
+    `;
+    if (curRows.length === 0) {
+      throw new Error('Registro de Sube y Baja no encontrado');
+    }
+    const current = curRows[0];
+
+    const nextInicio = (data.inicio !== undefined && data.inicio !== null && String(data.inicio).trim() !== '')
+      ? Math.trunc(Number(data.inicio))
+      : current.inicio;
+    const nextFin = (data.fin !== undefined && data.fin !== null && String(data.fin).trim() !== '')
+      ? Math.trunc(Number(data.fin))
+      : current.fin;
+
+    if (Number.isNaN(nextInicio) || Number.isNaN(nextFin)) {
+      throw new Error('Inicio y Fin deben ser números válidos');
+    }
+    if (nextInicio > nextFin) {
+      throw new Error('Inicio no puede ser mayor a Fin');
+    }
+
+    let nextCierreInicio = current.cierre_inicio;
+    if (Object.prototype.hasOwnProperty.call(data, 'cierre_inicio')) {
+      if (data.cierre_inicio === null || String(data.cierre_inicio).trim() === '') {
+        nextCierreInicio = null;
+      } else {
+        nextCierreInicio = Math.trunc(Number(data.cierre_inicio));
+        if (Number.isNaN(nextCierreInicio)) throw new Error('Cierre Inicio debe ser un número válido');
+      }
+    }
+
+    let nextCierreFin = current.cierre_fin;
+    if (Object.prototype.hasOwnProperty.call(data, 'cierre_fin')) {
+      if (data.cierre_fin === null || String(data.cierre_fin).trim() === '') {
+        nextCierreFin = null;
+      } else {
+        nextCierreFin = Math.trunc(Number(data.cierre_fin));
+        if (Number.isNaN(nextCierreFin)) throw new Error('Cierre Fin debe ser un número válido');
+      }
+    }
+
+    if (nextCierreInicio === null) {
+      nextCierreFin = null;
+    }
+    if (nextCierreInicio !== null && nextCierreFin !== null && nextCierreInicio > nextCierreFin) {
+      throw new Error('Cierre Inicio no puede ser mayor a Cierre Fin');
+    }
+
+    let nextRangoUuid = current.rango_bingo_uuid;
+    if (Object.prototype.hasOwnProperty.call(data, 'rango_bingo_uuid') || Object.prototype.hasOwnProperty.call(data, 'rango_uuid')) {
+      const rVal = data.rango_bingo_uuid !== undefined ? data.rango_bingo_uuid : data.rango_uuid;
+      nextRangoUuid = (rVal && isUuid(String(rVal).trim())) ? String(rVal).trim() : null;
+    }
+
+    const rows = await sql`
+      UPDATE sube_y_baja_libro_bingo
+      SET
+        rango_bingo_uuid = ${nextRangoUuid ? sql`${nextRangoUuid}::uuid` : sql`NULL`},
+        inicio = ${nextInicio},
+        fin = ${nextFin},
+        cierre_inicio = ${nextCierreInicio},
+        cierre_fin = ${nextCierreFin},
+        updated_at = CURRENT_TIMESTAMP
+      WHERE uuid = ${targetUuid}::uuid
+      RETURNING *, uuid AS id
+    `;
+    const updated = rows[0];
+    if (updated && updated.rango_bingo_uuid) {
+      const rRows = await sql`SELECT nombre FROM rangos_bingo WHERE uuid = ${updated.rango_bingo_uuid}::uuid LIMIT 1`;
+      if (rRows[0]) updated.rango_nombre = rRows[0].nombre;
+    } else if (updated) {
+      updated.rango_nombre = null;
+    }
+    return updated;
+  }
+
+  return null;
+}
+
+export async function deleteSubeYBajaLibroBingoModel(rowId) {
+  return await deleteEntityDynamic('sube_y_baja_libro_bingo', 'registro de sube y baja', rowId);
+}
+
 // --- DROP DE MESAS (CECOM: LIBRO DROP) ---
 export async function getLibroDropMesasModel(libroId, multisalaUuid = null) {
   if (!libroId) return [];

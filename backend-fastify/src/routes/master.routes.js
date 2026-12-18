@@ -38,6 +38,7 @@ import {
   getLibrosBingo, getLibroBingoById, getLibrosBingoFilterOptions, createLibroBingo, updateLibroBingo, deleteLibroBingo,
   getRangosBingo, createRangoBingo, updateRangoBingo, deleteRangoBingo,
   getValoresCartones, createValorCarton, updateValorCarton, deleteValorCarton,
+  getSubeYBajaLibroBingo, createSubeYBajaLibroBingo, updateSubeYBajaLibroBingo, deleteSubeYBajaLibroBingo,
   getLibroDropMesas, createLibroDropMesa, deleteLibroDropMesa,
   getLibroArqueoFichas, createOrUpdateLibroArqueoFicha, deleteLibroArqueoFicha,
   getLibroConteoMaquinas, createLibroConteoMaquina, updateLibroConteoMaquina, deleteLibroConteoMaquina,
@@ -281,6 +282,16 @@ export default async function masterRoutes(fastify, options) {
   fastify.put('/api/master/libros-bingo/:id', updateLibroBingo);
   fastify.delete('/master/libros-bingo/:id', deleteLibroBingo);
   fastify.delete('/api/master/libros-bingo/:id', deleteLibroBingo);
+
+  // Sube y Baja de Libro Bingo (BINGO: Operacion)
+  fastify.get('/master/libros-bingo/:id/sube-y-baja', getSubeYBajaLibroBingo);
+  fastify.get('/api/master/libros-bingo/:id/sube-y-baja', getSubeYBajaLibroBingo);
+  fastify.post('/master/libros-bingo/:id/sube-y-baja', createSubeYBajaLibroBingo);
+  fastify.post('/api/master/libros-bingo/:id/sube-y-baja', createSubeYBajaLibroBingo);
+  fastify.put('/master/libros-bingo/:id/sube-y-baja/:rowId', updateSubeYBajaLibroBingo);
+  fastify.put('/api/master/libros-bingo/:id/sube-y-baja/:rowId', updateSubeYBajaLibroBingo);
+  fastify.delete('/master/libros-bingo/:id/sube-y-baja/:rowId', deleteSubeYBajaLibroBingo);
+  fastify.delete('/api/master/libros-bingo/:id/sube-y-baja/:rowId', deleteSubeYBajaLibroBingo);
 
   // Configuración Bingo: Rangos Bingo & Valores Cartones
   fastify.get('/master/rangos-bingo', getRangosBingo);
