@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS public.sube_y_baja_libro_bingo (
   uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   libro_bingo_uuid UUID NOT NULL REFERENCES public.libros_bingo(uuid) ON DELETE CASCADE,
   rango_bingo_uuid UUID REFERENCES public.rangos_bingo(uuid) ON DELETE SET NULL,
+  valor_carton_uuid UUID REFERENCES public.valores_cartones(uuid) ON DELETE SET NULL,
   inicio INTEGER NOT NULL,
   fin INTEGER NOT NULL,
   cierre_inicio INTEGER DEFAULT NULL,
@@ -30,6 +31,9 @@ CREATE INDEX IF NOT EXISTS sube_y_baja_libro_bingo_libro_idx
 
 CREATE INDEX IF NOT EXISTS sube_y_baja_libro_bingo_rango_idx
   ON public.sube_y_baja_libro_bingo USING btree (rango_bingo_uuid);
+
+CREATE INDEX IF NOT EXISTS sube_y_baja_libro_bingo_valor_idx
+  ON public.sube_y_baja_libro_bingo USING btree (valor_carton_uuid);
 
 -- Verificación de columnas creadas
 SELECT column_name, data_type, is_nullable, column_default

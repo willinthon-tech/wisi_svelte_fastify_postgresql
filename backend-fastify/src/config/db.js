@@ -488,6 +488,7 @@ export async function initDb() {
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           libro_bingo_uuid UUID NOT NULL REFERENCES libros_bingo(uuid) ON DELETE CASCADE,
           rango_bingo_uuid UUID REFERENCES rangos_bingo(uuid) ON DELETE SET NULL,
+          valor_carton_uuid UUID REFERENCES valores_cartones(uuid) ON DELETE SET NULL,
           inicio INTEGER NOT NULL,
           fin INTEGER NOT NULL,
           cierre_inicio INTEGER DEFAULT NULL,
@@ -504,8 +505,10 @@ export async function initDb() {
           )
         );
       `;
+      await sql`ALTER TABLE sube_y_baja_libro_bingo ADD COLUMN IF NOT EXISTS valor_carton_uuid UUID REFERENCES valores_cartones(uuid) ON DELETE SET NULL;`;
       await sql`CREATE INDEX IF NOT EXISTS sube_y_baja_libro_bingo_libro_idx ON sube_y_baja_libro_bingo (libro_bingo_uuid);`;
       await sql`CREATE INDEX IF NOT EXISTS sube_y_baja_libro_bingo_rango_idx ON sube_y_baja_libro_bingo (rango_bingo_uuid);`;
+      await sql`CREATE INDEX IF NOT EXISTS sube_y_baja_libro_bingo_valor_idx ON sube_y_baja_libro_bingo (valor_carton_uuid);`;
     } catch (eBingo) {
       console.warn('Advertencia migrando tabla libros_bingo:', eBingo.message);
     }

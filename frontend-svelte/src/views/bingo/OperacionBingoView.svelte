@@ -84,7 +84,7 @@
   onMount(async () => {
     unsubWs = subscribeToLibroUpdates(
       null,
-      ['libro_bingo'],
+      ['libro_bingo', 'sube_y_baja_bingo'],
       () => {
         loadServerData(currentParams);
       }
@@ -190,7 +190,8 @@
   $: columns = [
     { key: 'uuid', label: 'ID', type: 'id', sortable: true, editable: false },
     { key: 'descripcion', label: 'Fecha', type: 'date', bold: true, sortable: true, editable: true },
-    { key: 'sala_nombre', keyId: 'sala_uuid', label: 'Sala Asignada', sortable: true, editable: false }
+    { key: 'sala_nombre', keyId: 'sala_uuid', label: 'Sala Asignada', sortable: true, editable: false },
+    { key: 'total_partidas', label: 'Operatividad', type: 'bingo_operatividad', sortable: true, editable: false }
   ];
 
   $: createFields = [

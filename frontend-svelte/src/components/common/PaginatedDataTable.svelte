@@ -1920,6 +1920,28 @@
                       <span style="color: #94a3b8; font-style: italic; font-size: 12px;">—</span>
                     {/if}
 
+                  {:else if col.type === 'bingo_operatividad'}
+                    {@const opTotal = Math.max(0, Math.trunc(Number(item[col.key] || 0)))}
+                    {@const opSeries = Math.floor(opTotal / 6)}
+                    {@const opResto = opTotal % 6}
+                    {@const opSub = opTotal === 0
+                      ? ''
+                      : opResto === 0
+                        ? `${opSeries.toLocaleString('en-US')} ${opSeries === 1 ? 'Serie' : 'Series'}`
+                        : opSeries === 0
+                          ? `${opResto} ${opResto === 1 ? 'Cartón' : 'Cartones'}`
+                          : `${opSeries.toLocaleString('en-US')} ${opSeries === 1 ? 'Serie' : 'Series'} + ${opResto} ${opResto === 1 ? 'Cartón' : 'Cartones'}`}
+                    <div style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; gap: 2px;">
+                      <span style="font-weight: 800; font-size: 13px; font-variant-numeric: tabular-nums; color: {opTotal > 0 ? '#047857' : '#94a3b8'};">
+                        {opTotal.toLocaleString('en-US')}
+                      </span>
+                      {#if opSub}
+                        <span style="font-size: 11px; font-weight: 600; color: #64748b;">
+                          {opSub}
+                        </span>
+                      {/if}
+                    </div>
+
                   {:else if col.type === 'date'}
                     <!-- READ-ONLY Fecha DD/MM/AAAA -->
                     {#if item[col.key]}

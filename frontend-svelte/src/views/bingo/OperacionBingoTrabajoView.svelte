@@ -20,6 +20,7 @@
   let loadError = null;
 
   let rangosSala = [];
+  let allValoresCartones = [];
   let rows = [];
   let isLoadingRows = false;
 
@@ -29,6 +30,11 @@
   $: canDelete = Boolean($currentRoutePermissionsStore?.canDelete);
 
   // Estado del formulario Sube y Baja
+  let formValorUuid = '';
+  let routeValorUuid = '';
+  let isValorLocked = true;
+  let valorSelectEl = null;
+
   let formInicio = '';
   let formFin = '';
   let formRangoUuid = '';
@@ -39,10 +45,18 @@
   let inicioInputEl = null;
   let finInputEl = null;
 
-  // Estado local por fila para Cierre Inicio / Cierre Fin
-  // { [rowUuid]: { cierre_inicio: string, cierre_fin: string, manualUnlocked: boolean, saving: boolean } }
-  let cierreState = {};
-  const clickTimers = new Map();
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  // Estado local para edición inline del campo único Cierre (Cierre Inicio + Cierre Fin + Total)
+  // activeField: null | 'inicio' | 'fin'
+  let cierreEdit = {
+    rowId: null,
+    activeField: null,
+    cierre_inicio: '',
+    cierre_fin: '',
+    isNewFromEmpty: false,
+    saving: false
+  };
 
   let unsubRoute = null;
   let unsubWs = null;
@@ -61,11 +75,32 @@
     return str;
   }
 
+  function formatSeriesLabel(totalCartones) {
+    const total = Math.max(0, Math.trunc(Number(totalCartones || 0)));
+    if (!Number.isFinite(total) || total === 0) return '';
+    const seriesEnteras = Math.floor(total / 6);
+    const resto = total % 6;
+    const serieTxt = seriesEnteras === 1 ? 'Serie' : 'Series';
+    const cartonTxt = resto === 1 ? 'Cartón' : 'Cartones';
+    if (resto === 0) {
+      return `${seriesEnteras.toLocaleString('en-US')} ${serieTxt}`;
+    }
+    if (seriesEnteras === 0) {
+      return `${resto} ${cartonTxt}`;
+    }
+    return `${seriesEnteras.toLocaleString('en-US')} ${serieTxt} + ${resto} ${cartonTxt}`;
+  }
+
   function formatSeries(totalCartones) {
-    const val = Number(totalCartones || 0) / 6;
-    if (!Number.isFinite(val)) return '0';
-    if (Number.isInteger(val)) return String(val);
-    return val.toFixed(2);
+    const total = Math.max(0, Math.trunc(Number(totalCartones || 0)));
+    if (!Number.isFinite(total) || total === 0) return '0';
+    const seriesEnteras = Math.floor(total / 6);
+    const resto = total % 6;
+    if (resto === 0) {
+      return seriesEnteras.toLocaleString('en-US');
+    }
+    const unidad = resto === 1 ? 'Cartón' : 'Cartones';
+    return `${seriesEnteras.toLocaleString('en-US')} + ${resto} ${unidad}`;
   }
 
   function formatInt(val) {
@@ -81,9 +116,9 @@
     return Math.max(0, fin - ini);
   }
 
-  function calcTotalCartonesCierre(row, draft) {
-    const ciRaw = draft ? draft.cierre_inicio : row?.cierre_inicio;
-    const cfRaw = draft ? draft.cierre_fin : row?.cierre_fin;
+  function calcTotalCartonesCierre(row) {
+    const ciRaw = row?.cierre_inicio;
+    const cfRaw = row?.cierre_fin;
     if (ciRaw === null || ciRaw === undefined || String(ciRaw).trim() === '') return 0;
     if (cfRaw === null || cfRaw === undefined || String(cfRaw).trim() === '') return 0;
     const ci = Number(ciRaw);
@@ -92,28 +127,24 @@
     return cf - ci;
   }
 
-  function syncCierreStateFromRows(list) {
-    const next = {};
-    for (const r of list) {
-      const id = String(r.uuid || r.id);
-      const prev = cierreState[id];
-      const ciStr = (r.cierre_inicio !== null && r.cierre_inicio !== undefined) ? String(r.cierre_inicio) : '';
-      const cfStr = (r.cierre_fin !== null && r.cierre_fin !== undefined) ? String(r.cierre_fin) : '';
-      next[id] = {
-        cierre_inicio: ciStr,
-        cierre_fin: cfStr,
-        manualUnlocked: prev?.manualUnlocked && ciStr === '' ? true : false,
-        saving: false
-      };
-    }
-    cierreState = next;
+  function closeCierreEdit() {
+    cierreEdit = {
+      rowId: null,
+      activeField: null,
+      cierre_inicio: '',
+      cierre_fin: '',
+      isNewFromEmpty: false,
+      saving: false
+    };
   }
 
   function applySequentialInicioForNew(list) {
     if (editingRowUuid) return;
     if (Array.isArray(list) && list.length > 0) {
       const lastRow = list[list.length - 1];
-      formInicio = (lastRow.fin !== null && lastRow.fin !== undefined) ? String(lastRow.fin) : '';
+      const hasCierreFin = lastRow.cierre_fin !== null && lastRow.cierre_fin !== undefined && String(lastRow.cierre_fin).trim() !== '';
+      const nextInicioVal = hasCierreFin ? lastRow.cierre_fin : lastRow.fin;
+      formInicio = (nextInicioVal !== null && nextInicioVal !== undefined) ? String(nextInicioVal) : '';
       isInicioLocked = formInicio !== '';
     } else {
       formInicio = '';
@@ -135,6 +166,7 @@
 
       await Promise.all([
         loadRangosDeSala(libro?.sala_uuid || libro?.sala_id),
+        loadValoresCartones(libro?.sala_uuid || libro?.sala_id),
         loadSubeYBajaRows(id, true)
       ]);
     } catch (err) {
@@ -167,6 +199,98 @@
     }
   }
 
+  function syncValorToRoute(valUuid) {
+    if (!libroBingoId || !valUuid) return;
+    const targetPath = activeSubvista === 'resumen'
+      ? `bingo/operacion/${libroBingoId}/${valUuid}/resumen`
+      : `bingo/operacion/${libroBingoId}/${valUuid}`;
+    const currentClean = String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '').split('?')[0].trim();
+    if (currentClean !== targetPath) {
+      navigateToRoute(targetPath);
+    }
+  }
+
+  async function loadValoresCartones(libroSalaUuid) {
+    try {
+      const res = await fetch(toBackendUrl('/api/master/valores-cartones'));
+      const json = await res.json();
+      if (res.ok && json?.success) {
+        allValoresCartones = json.data || [];
+      } else {
+        allValoresCartones = [];
+      }
+    } catch (err) {
+      console.warn('Error cargando valores_cartones:', err);
+      allValoresCartones = [];
+    }
+
+    const sUuid = String(libroSalaUuid || '');
+    const matchFromRoute = routeValorUuid
+      ? allValoresCartones.find((v) => String(v.uuid || v.id) === String(routeValorUuid))
+      : null;
+
+    if (matchFromRoute) {
+      formValorUuid = String(matchFromRoute.uuid || matchFromRoute.id);
+    } else {
+      const salaDefault = allValoresCartones.find((v) => String(v.sala_uuid || v.sala_id) === sUuid);
+      const fallback = salaDefault || allValoresCartones[0] || null;
+      formValorUuid = fallback ? String(fallback.uuid || fallback.id) : '';
+      if (formValorUuid) {
+        routeValorUuid = formValorUuid;
+        syncValorToRoute(formValorUuid);
+      }
+    }
+    isValorLocked = true;
+  }
+
+  // Agrupar valores por sala, poniendo primero la sala del libro actual
+  $: groupedValores = (() => {
+    const currentSalaId = String(libro?.sala_uuid || libro?.sala_id || '');
+    const map = new Map();
+    for (const v of allValoresCartones) {
+      const sId = String(v.sala_uuid || v.sala_id || 'sin-sala');
+      const sName = v.sala_nombre || 'Sin Sala';
+      if (!map.has(sId)) {
+        map.set(sId, { salaId: sId, salaNombre: sName, isCurrentSala: sId === currentSalaId, items: [] });
+      }
+      map.get(sId).items.push(v);
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.isCurrentSala && !b.isCurrentSala) return -1;
+      if (!a.isCurrentSala && b.isCurrentSala) return 1;
+      return a.salaNombre.localeCompare(b.salaNombre);
+    });
+  })();
+
+  $: selectedValorObj = allValoresCartones.find((v) => String(v.uuid || v.id) === String(formValorUuid)) || null;
+
+  function formatValorOptionLabel(v) {
+    if (!v) return '—';
+    const real = Number(v.valor_real ?? 0).toFixed(2);
+    const alka = Number(v.valor_alka ?? 0).toFixed(2);
+    return `${v.nombre} (Real: ${real} · Alt+K: ${alka})`;
+  }
+
+  async function unlockValorOnDblClick() {
+    if (!isValorLocked) return;
+    if (!canAdd && !canEdit) return;
+    isValorLocked = false;
+    await tick();
+    if (valorSelectEl) {
+      valorSelectEl.focus();
+    }
+  }
+
+  function handleValorChange(event) {
+    const newVal = String(event.currentTarget.value || '');
+    formValorUuid = newVal;
+    routeValorUuid = newVal;
+    isValorLocked = true;
+    if (newVal) {
+      syncValorToRoute(newVal);
+    }
+  }
+
   async function loadSubeYBajaRows(id = libroBingoId, resetNewInicio = false) {
     if (!id) return;
     isLoadingRows = true;
@@ -175,7 +299,7 @@
       const json = await res.json();
       if (res.ok && json?.success) {
         rows = json.data || [];
-        syncCierreStateFromRows(rows);
+        closeCierreEdit();
         if (resetNewInicio || !editingRowUuid) {
           applySequentialInicioForNew(rows);
         }
@@ -249,7 +373,8 @@
         body: JSON.stringify({
           inicio: iniNum,
           fin: finNum,
-          rango_bingo_uuid: formRangoUuid || null
+          rango_bingo_uuid: formRangoUuid || null,
+          valor_carton_uuid: formValorUuid || null
         })
       });
       const json = await res.json();
@@ -309,39 +434,26 @@
     }
   }
 
-  // --- INTERACCIÓN ESPECIAL DE CIERRE INICIO (DOBLE CLIC / TRIPLE CLIC) Y CIERRE FIN ---
-  async function persistRowCierre(row, nextCierreInicioStr, nextCierreFinStr, keepManualUnlocked = false) {
+  // --- INTERACCIÓN CAMPO ÚNICO DE CIERRE (Cierre Inicio + Cierre Fin + Total Cartones Cierre) ---
+  function isLastRow(row) {
+    if (!row || rows.length === 0) return false;
+    const last = rows[rows.length - 1];
+    return String(last.uuid || last.id) === String(row.uuid || row.id);
+  }
+
+  async function persistRowCierre(row, ciNum, cfNum) {
     const id = String(row.uuid || row.id);
-    const hasCI = String(nextCierreInicioStr ?? '').trim() !== '';
-    const hasCF = String(nextCierreFinStr ?? '').trim() !== '';
 
-    const ciNum = hasCI ? Math.trunc(Number(nextCierreInicioStr)) : null;
-    const cfNum = hasCI && hasCF ? Math.trunc(Number(nextCierreFinStr)) : null;
-
-    if ((hasCI && Number.isNaN(ciNum)) || (hasCI && hasCF && Number.isNaN(cfNum))) {
-      triggerToast('Los valores de cierre deben ser números válidos', 'warning');
-      syncCierreStateFromRows(rows);
+    if (ciNum !== null && ciNum < Number(row.fin)) {
+      triggerToast(`Cierre Inicio no puede ser menor a Fin (${formatInt(row.fin)})`, 'error');
       return false;
     }
-
     if (ciNum !== null && cfNum !== null && ciNum > cfNum) {
       triggerToast('Cierre Inicio no puede ser mayor a Cierre Fin', 'error');
-      // Revertir al último valor válido guardado en el servidor
-      syncCierreStateFromRows(rows);
       return false;
     }
 
-    cierreState = {
-      ...cierreState,
-      [id]: {
-        ...(cierreState[id] || {}),
-        cierre_inicio: ciNum !== null ? String(ciNum) : '',
-        cierre_fin: cfNum !== null ? String(cfNum) : '',
-        manualUnlocked: keepManualUnlocked,
-        saving: true
-      }
-    };
-
+    cierreEdit = { ...cierreEdit, saving: true };
     try {
       const res = await fetch(toBackendUrl(`/api/master/libros-bingo/${libroBingoId}/sube-y-baja/${id}`), {
         method: 'PUT',
@@ -357,105 +469,129 @@
       }
 
       rows = rows.map((r) => (String(r.uuid || r.id) === id ? { ...r, ...json.data } : r));
-      cierreState = {
-        ...cierreState,
-        [id]: {
-          cierre_inicio: json.data.cierre_inicio !== null && json.data.cierre_inicio !== undefined ? String(json.data.cierre_inicio) : '',
-          cierre_fin: json.data.cierre_fin !== null && json.data.cierre_fin !== undefined ? String(json.data.cierre_fin) : '',
-          manualUnlocked: keepManualUnlocked,
-          saving: false
-        }
-      };
+      closeCierreEdit();
+      if (!editingRowUuid) {
+        applySequentialInicioForNew(rows);
+      }
       return true;
     } catch (err) {
       triggerToast(err.message || 'Error al guardar cierre', 'error');
-      syncCierreStateFromRows(rows);
+      cierreEdit = { ...cierreEdit, saving: false };
       return false;
     }
   }
 
-  function handleCierreInicioClick(row, event) {
-    if (!canEdit) return;
+  async function handleClickCierreField(row, field) {
+    if (!canEdit || !isLastRow(row)) return;
     const id = String(row.uuid || row.id);
 
-    if (event.detail === 2) {
-      // Esperar breve ventana por si llega un 3er clic (triple clic)
-      if (clickTimers.has(id)) clearTimeout(clickTimers.get(id));
-      const timer = setTimeout(async () => {
-        clickTimers.delete(id);
-        // DOBLE CLIC: copiar valor del campo Fin a Cierre Inicio (bloqueado) y habilitar Cierre Fin
-        const currentCF = cierreState[id]?.cierre_fin ?? '';
-        // Si había un cierre_fin menor al nuevo fin, lo limpiamos para no violar cierre_inicio <= cierre_fin
-        const safeCF = (currentCF !== '' && Number(currentCF) < Number(row.fin)) ? '' : currentCF;
-        const ok = await persistRowCierre(row, String(row.fin), safeCF, false);
-        if (ok) {
-          await tick();
-          const cfEl = document.getElementById(`cierre-fin-${id}`);
-          if (cfEl) {
-            cfEl.focus();
-            cfEl.select();
-          }
-        }
-      }, 260);
-      clickTimers.set(id, timer);
-    } else if (event.detail >= 3) {
-      // TRIPLE CLIC: cancelar doble clic, limpiar Cierre Inicio a blanco y habilitar edición manual
-      if (clickTimers.has(id)) {
-        clearTimeout(clickTimers.get(id));
-        clickTimers.delete(id);
-      }
-      cierreState = {
-        ...cierreState,
-        [id]: {
-          cierre_inicio: '',
-          cierre_fin: '',
-          manualUnlocked: true,
-          saving: false
-        }
+    // Si ya está editando exactamente este mismo campo de esta fila, no reiniciar
+    if (cierreEdit.rowId === id && cierreEdit.activeField === field) return;
+
+    const hasSavedCI = row.cierre_inicio !== null && row.cierre_inicio !== undefined && String(row.cierre_inicio).trim() !== '';
+    const hasSavedCF = row.cierre_fin !== null && row.cierre_fin !== undefined && String(row.cierre_fin).trim() !== '';
+    const isRowEmpty = !hasSavedCI && !hasSavedCF;
+
+    if (isRowEmpty) {
+      // Estaba vacío: sin importar si hizo clic en Cierre Inicio o Cierre Fin,
+      // pone Fin en Cierre Inicio (deshabilitado) y habilita + enfoca Cierre Fin
+      cierreEdit = {
+        rowId: id,
+        activeField: 'fin',
+        cierre_inicio: String(row.fin ?? ''),
+        cierre_fin: '',
+        isNewFromEmpty: true,
+        saving: false
       };
-      // Persistir limpieza en DB si ya había datos previos
-      if (row.cierre_inicio !== null || row.cierre_fin !== null) {
-        persistRowCierre(row, '', '', true);
-      }
-      tick().then(() => {
-        const ciEl = document.getElementById(`cierre-inicio-${id}`);
-        if (ciEl) ciEl.focus();
-      });
-    }
-  }
-
-  async function handleCierreInicioCommit(row) {
-    const id = String(row.uuid || row.id);
-    const st = cierreState[id];
-    if (!st || !st.manualUnlocked) return;
-    const ciVal = String(st.cierre_inicio ?? '').trim();
-    const cfVal = ciVal === '' ? '' : String(st.cierre_fin ?? '').trim();
-    const ok = await persistRowCierre(row, ciVal, cfVal, false);
-    if (ok && ciVal !== '') {
       await tick();
       const cfEl = document.getElementById(`cierre-fin-${id}`);
-      if (cfEl) cfEl.focus();
+      if (cfEl) {
+        cfEl.focus();
+        cfEl.select();
+      }
+      return;
+    }
+
+    // Ya tiene data cargada: el campo donde hizo clic se habilita para actualizar
+    cierreEdit = {
+      rowId: id,
+      activeField: field,
+      cierre_inicio: hasSavedCI ? String(row.cierre_inicio) : String(row.fin ?? ''),
+      cierre_fin: hasSavedCF ? String(row.cierre_fin) : '',
+      isNewFromEmpty: false,
+      saving: false
+    };
+    await tick();
+    const targetEl = document.getElementById(field === 'inicio' ? `cierre-inicio-${id}` : `cierre-fin-${id}`);
+    if (targetEl) {
+      targetEl.focus();
+      targetEl.select();
     }
   }
 
-  async function handleCierreFinCommit(row) {
+  async function commitCierreField(row) {
     const id = String(row.uuid || row.id);
-    const st = cierreState[id];
-    if (!st) return;
-    const ciVal = String(st.cierre_inicio ?? '').trim();
-    if (!ciVal) return;
-    const cfVal = String(st.cierre_fin ?? '').trim();
-    const prevSaved = (row.cierre_fin !== null && row.cierre_fin !== undefined) ? String(row.cierre_fin) : '';
-    if (cfVal === prevSaved) return;
-    await persistRowCierre(row, ciVal, cfVal, false);
+    if (cierreEdit.rowId !== id || !cierreEdit.activeField || cierreEdit.saving) return;
+
+    const activeField = cierreEdit.activeField;
+    const rawCI = String(cierreEdit.cierre_inicio ?? '').trim();
+    const rawCF = String(cierreEdit.cierre_fin ?? '').trim();
+
+    if (activeField === 'fin') {
+      const cfNum = rawCF === '' ? 0 : Math.trunc(Number(rawCF));
+      // Si se deja vacío o en 0 no pasa nada
+      if (rawCF === '' || Number.isNaN(cfNum) || cfNum === 0) {
+        closeCierreEdit();
+        return;
+      }
+      const ciNum = rawCI !== '' ? Math.trunc(Number(rawCI)) : Math.trunc(Number(row.fin));
+      if (cfNum < ciNum) {
+        triggerToast(`Cierre Fin no puede ser menor a Cierre Inicio (${formatInt(ciNum)})`, 'error');
+        closeCierreEdit();
+        return;
+      }
+      if (!cierreEdit.isNewFromEmpty && Number(row.cierre_fin) === cfNum && Number(row.cierre_inicio) === ciNum) {
+        closeCierreEdit();
+        return;
+      }
+      await persistRowCierre(row, ciNum, cfNum);
+    } else if (activeField === 'inicio') {
+      const ciNum = rawCI === '' ? 0 : Math.trunc(Number(rawCI));
+      // Si se deja vacío o en 0 no pasa nada
+      if (rawCI === '' || Number.isNaN(ciNum) || ciNum === 0) {
+        closeCierreEdit();
+        return;
+      }
+      const rowFin = Math.trunc(Number(row.fin));
+      if (ciNum < rowFin) {
+        triggerToast(`Cierre Inicio no puede ser menor a Fin (${formatInt(rowFin)})`, 'error');
+        closeCierreEdit();
+        return;
+      }
+      const cfNum = rawCF !== '' ? Math.trunc(Number(rawCF)) : null;
+      if (cfNum !== null && ciNum > cfNum) {
+        triggerToast(`Cierre Inicio no puede ser mayor a Cierre Fin (${formatInt(cfNum)})`, 'error');
+        closeCierreEdit();
+        return;
+      }
+      if (Number(row.cierre_inicio) === ciNum) {
+        closeCierreEdit();
+        return;
+      }
+      await persistRowCierre(row, ciNum, cfNum);
+    }
+  }
+
+  async function clearRowCierre(row) {
+    if (!canEdit || !isLastRow(row)) return;
+    await persistRowCierre(row, null, null);
   }
 
   // Totales reactivos para footer y pestaña Resumen
   $: totals = rows.reduce(
     (acc, r) => {
-      const id = String(r.uuid || r.id);
       const tc = calcTotalCartones(r);
-      const tcc = calcTotalCartonesCierre(r, cierreState[id]);
+      const tcc = calcTotalCartonesCierre(r);
       acc.totalCartones += tc;
       acc.totalCartonesCierre += tcc;
       acc.totalPartidas += tc + tcc;
@@ -467,7 +603,6 @@
   $: resumenPorRango = (() => {
     const map = new Map();
     for (const r of rows) {
-      const id = String(r.uuid || r.id);
       const key = r.rango_nombre || 'Sin Rango';
       if (!map.has(key)) {
         map.set(key, {
@@ -480,7 +615,7 @@
       }
       const g = map.get(key);
       const tc = calcTotalCartones(r);
-      const tcc = calcTotalCartonesCierre(r, cierreState[id]);
+      const tcc = calcTotalCartonesCierre(r);
       g.registros += 1;
       g.totalCartones += tc;
       g.totalCartonesCierre += tcc;
@@ -495,17 +630,32 @@
     const parts = clean.split('/').filter(Boolean);
     if (parts[0] === 'bingo' && parts[1] === 'operacion' && parts[2]) {
       const parsedId = parts[2];
+      const p3 = parts[3] || '';
+      const p4 = parts[4] || '';
+
+      if (UUID_RE.test(p3)) {
+        routeValorUuid = p3;
+        if (formValorUuid !== p3) {
+          formValorUuid = p3;
+        }
+        if (p4 === 'resumen') {
+          activeSubvista = 'resumen';
+        } else if (p4 === 'sube-y-baja' || !p4) {
+          activeSubvista = 'sube-y-baja';
+        }
+      } else if (p3 === 'resumen') {
+        activeSubvista = 'resumen';
+      } else if (p3 === 'sube-y-baja') {
+        activeSubvista = 'sube-y-baja';
+      }
+
       if (parsedId !== libroBingoId) {
         libroBingoId = parsedId;
         editingRowUuid = null;
         formFin = '';
+        isValorLocked = true;
         loadLibroBingo(libroBingoId);
         setupWs(libroBingoId);
-      }
-      if (parts[3] === 'resumen') {
-        activeSubvista = 'resumen';
-      } else if (parts[3] === 'sube-y-baja') {
-        activeSubvista = 'sube-y-baja';
       }
     }
   }
@@ -532,8 +682,6 @@
   onDestroy(() => {
     if (unsubRoute) unsubRoute();
     if (unsubWs) unsubWs();
-    for (const t of clickTimers.values()) clearTimeout(t);
-    clickTimers.clear();
   });
 </script>
 
@@ -622,6 +770,63 @@
           </div>
 
           <form class="datos-form" on:submit|preventDefault={handleSubmitForm}>
+            <!-- Selector de Valor de Cartón (bloqueado por defecto con la sala actual; doble clic para cambiar) -->
+            <div class="form-section-box">
+              <div class="label-with-hint">
+                <label class="field-label" for="syb-valor">VALOR CARTÓN</label>
+                {#if isValorLocked && allValoresCartones.length > 0}
+                  <span class="lock-hint" title="Doble clic para desbloquear y cambiar de valor o sala">🔒 2x clic</span>
+                {/if}
+              </div>
+
+              {#if allValoresCartones.length > 0}
+                {#if isValorLocked}
+                  <div
+                    class="valor-locked-display"
+                    role="button"
+                    tabindex="0"
+                    title="Doble clic para cambiar valor de cartón (o elegir de otra sala)"
+                    on:dblclick={unlockValorOnDblClick}
+                    on:keydown={(e) => e.key === 'Enter' && unlockValorOnDblClick()}
+                  >
+                    <span class="valor-locked-text">
+                      {#if selectedValorObj}
+                        {formatValorOptionLabel(selectedValorObj)}
+                        {#if selectedValorObj.sala_nombre && String(selectedValorObj.sala_uuid) !== String(libro?.sala_uuid)}
+                          <span class="valor-other-sala-tag">{selectedValorObj.sala_nombre}</span>
+                        {/if}
+                      {:else}
+                        Seleccionar valor...
+                      {/if}
+                    </span>
+                    <span class="valor-locked-caret">▾</span>
+                  </div>
+                {:else}
+                  <select
+                    bind:this={valorSelectEl}
+                    id="syb-valor"
+                    class="field-input field-select"
+                    value={formValorUuid}
+                    on:change={handleValorChange}
+                    on:blur={() => (isValorLocked = true)}
+                    on:keydown={(e) => e.key === 'Escape' && (isValorLocked = true)}
+                  >
+                    {#each groupedValores as grp (grp.salaId)}
+                      <optgroup label={grp.isCurrentSala ? `${grp.salaNombre} (Sala actual)` : grp.salaNombre}>
+                        {#each grp.items as v (v.uuid || v.id)}
+                          <option value={String(v.uuid || v.id)}>{formatValorOptionLabel(v)}</option>
+                        {/each}
+                      </optgroup>
+                    {/each}
+                  </select>
+                {/if}
+              {:else}
+                <div class="no-rangos-hint">
+                  No hay valores de cartones configurados. Créalos en <b>Bingo → Configuracion → Valores</b>.
+                </div>
+              {/if}
+            </div>
+
             <!-- Inicio & Fin -->
             <div class="form-section-box">
               <div class="two-col-inputs">
@@ -677,20 +882,31 @@
               {/if}
             </div>
 
-            <!-- Selector de Rango Bingo de esta sala -->
+            <!-- Selector de Rango Bingo de esta sala (estilo radio-cards) -->
             <div class="form-section-box">
-              <label class="field-label" for="syb-rango">RANGO BINGO ({libro.sala_nombre || 'SALA'})</label>
+              <span class="field-label">RANGO BINGO: *</span>
               {#if rangosSala.length > 0}
-                <select
-                  id="syb-rango"
-                  class="field-input field-select"
-                  bind:value={formRangoUuid}
-                  disabled={savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
-                >
+                <div class="rangos-radio-grid" role="radiogroup" aria-label="Seleccionar rango de bingo">
                   {#each rangosSala as r (r.uuid || r.id)}
-                    <option value={String(r.uuid || r.id)}>{r.nombre}</option>
+                    {@const rId = String(r.uuid || r.id)}
+                    {@const isSelected = String(formRangoUuid) === rId}
+                    {@const isDisabled = savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
+                    <label
+                      class="radio-option"
+                      class:selected={isSelected}
+                      class:disabled={isDisabled}
+                    >
+                      <input
+                        type="radio"
+                        name="form-rango-bingo"
+                        value={rId}
+                        bind:group={formRangoUuid}
+                        disabled={isDisabled}
+                      />
+                      <span class="radio-text">{r.nombre}</span>
+                    </label>
                   {/each}
-                </select>
+                </div>
               {:else}
                 <div class="no-rangos-hint">
                   No hay rangos configurados para esta sala. Créalos en <b>Bingo → Configuracion → Rangos</b>.
@@ -729,8 +945,8 @@
           </div>
 
           <div class="cierre-help-strip">
-            <span><b>Cierre Inicio:</b> Doble clic para copiar <b>Fin</b> · Triple clic para limpiar y escribir manualmente.</span>
-            <span><b>Cierre Fin:</b> Se habilita cuando hay dato en Cierre Inicio.</span>
+            <span><b>Cierre (solo último registro):</b> Clic en cualquier campo vacío coloca <b>Fin</b> en Cierre Inicio y enfoca <b>Cierre Fin</b>. Con datos cargados, haz clic en el campo que desees actualizar.</span>
+            <span><b>Guardar:</b> Enter o Tab (vacío o 0 cancela).</span>
           </div>
 
           <div class="card-table-datos">
@@ -739,149 +955,188 @@
                 <thead>
                   <tr>
                     <th class="th-center th-num">N°</th>
-                    <th class="th-right">Inicio</th>
-                    <th class="th-right">Fin</th>
-                    <th class="th-right">Total Cartones</th>
-                    <th class="th-right">Series</th>
-                    <th class="th-left">Rango</th>
-                    <th class="th-center th-cierre">Cierre Inicio</th>
-                    <th class="th-center th-cierre">Cierre Fin</th>
-                    <th class="th-right">Total Cartones Cierre</th>
+                    <th class="th-center th-inicios-group">Inicios y Finales</th>
+                    <th class="th-center th-cierre-group">Cierre</th>
                     <th class="th-right">Total Partidas</th>
-                    <th class="th-center th-actions">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {#if isLoadingRows && rows.length === 0}
                     <tr>
-                      <td colspan="11" class="td-empty">Cargando registros de Sube y Baja...</td>
+                      <td colspan="4" class="td-empty">Cargando registros de Sube y Baja...</td>
                     </tr>
                   {:else if rows.length === 0}
                     <tr>
-                      <td colspan="11" class="td-empty">
+                      <td colspan="4" class="td-empty">
                         No hay registros de Sube y Baja para este libro todavía.
                       </td>
                     </tr>
                   {:else}
                     {#each rows as row, idx (row.uuid || row.id)}
                       {@const rowId = String(row.uuid || row.id)}
-                      {@const draft = cierreState[rowId] || { cierre_inicio: '', cierre_fin: '', manualUnlocked: false, saving: false }}
                       {@const totalCartones = calcTotalCartones(row)}
-                      {@const totalCierre = calcTotalCartonesCierre(row, draft)}
-                      {@const totalPartidas = totalCartones + totalCierre}
-                      {@const hasCierreInicio = String(draft.cierre_inicio ?? '').trim() !== ''}
+                      {@const isLast = idx === rows.length - 1}
+                      {@const isEditingRow = cierreEdit.rowId === rowId}
+                      {@const isEditingInicio = isEditingRow && cierreEdit.activeField === 'inicio'}
+                      {@const isEditingFin = isEditingRow && cierreEdit.activeField === 'fin'}
+                      {@const displayCI = isEditingRow ? cierreEdit.cierre_inicio : (row.cierre_inicio !== null && row.cierre_inicio !== undefined ? String(row.cierre_inicio) : '')}
+                      {@const displayCF = isEditingRow ? cierreEdit.cierre_fin : (row.cierre_fin !== null && row.cierre_fin !== undefined ? String(row.cierre_fin) : '')}
+                      {@const liveTotalCierre = (() => {
+                        if (String(displayCI).trim() === '' || String(displayCF).trim() === '') return 0;
+                        const ci = Number(displayCI);
+                        const cf = Number(displayCF);
+                        return Number.isFinite(ci) && Number.isFinite(cf) && cf >= ci ? (cf - ci) : 0;
+                      })()}
+                      {@const totalPartidas = totalCartones + liveTotalCierre}
+                      {@const hasSavedCierre = (row.cierre_inicio !== null && row.cierre_inicio !== undefined) || (row.cierre_fin !== null && row.cierre_fin !== undefined)}
                       <tr class="datos-row" class:row-editing={editingRowUuid === rowId}>
-                        <td class="td-center td-index">{idx + 1}</td>
-                        <td class="td-right td-num">{formatInt(row.inicio)}</td>
-                        <td class="td-right td-num">{formatInt(row.fin)}</td>
-                        <td class="td-right td-num td-accent-blue">{formatInt(totalCartones)}</td>
-                        <td class="td-right td-num">{formatSeries(totalCartones)}</td>
-                        <td class="td-left">
-                          <span class="rango-chip">{row.rango_nombre || '—'}</span>
-                        </td>
-
-                        <!-- Cierre Inicio: bloqueado por defecto; 2x clic copia Fin; 3x clic limpia y habilita manual -->
-                        <td class="td-center">
-                          <input
-                            id="cierre-inicio-{rowId}"
-                            type="number"
-                            step="1"
-                            class="inline-cierre-input"
-                            class:cierre-locked={!draft.manualUnlocked}
-                            class:cierre-filled={hasCierreInicio && !draft.manualUnlocked}
-                            readonly={!draft.manualUnlocked}
-                            placeholder="—"
-                            title="Doble clic: copiar Fin ({row.fin}) | Triple clic: limpiar y editar manual"
-                            value={draft.cierre_inicio}
-                            on:click={(e) => handleCierreInicioClick(row, e)}
-                            on:input={(e) => {
-                              if (!draft.manualUnlocked) return;
-                              cierreState = {
-                                ...cierreState,
-                                [rowId]: { ...draft, cierre_inicio: e.currentTarget.value }
-                              };
-                            }}
-                            on:blur={() => handleCierreInicioCommit(row)}
-                            on:keydown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleCierreInicioCommit(row);
-                              } else if (e.key === 'Escape') {
-                                syncCierreStateFromRows(rows);
-                              }
-                            }}
-                          />
-                        </td>
-
-                        <!-- Cierre Fin: deshabilitado hasta que haya data en Cierre Inicio -->
-                        <td class="td-center">
-                          <input
-                            id="cierre-fin-{rowId}"
-                            type="number"
-                            step="1"
-                            class="inline-cierre-input"
-                            class:cierre-disabled={!hasCierreInicio}
-                            disabled={!hasCierreInicio || !canEdit || draft.saving}
-                            placeholder="—"
-                            title={hasCierreInicio ? 'Ingrese Cierre Fin (Enter o salir para guardar)' : 'Primero ingrese Cierre Inicio'}
-                            value={draft.cierre_fin}
-                            on:input={(e) => {
-                              cierreState = {
-                                ...cierreState,
-                                [rowId]: { ...draft, cierre_fin: e.currentTarget.value }
-                              };
-                            }}
-                            on:blur={() => handleCierreFinCommit(row)}
-                            on:keydown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleCierreFinCommit(row);
-                              } else if (e.key === 'Escape') {
-                                syncCierreStateFromRows(rows);
-                              }
-                            }}
-                          />
-                        </td>
-
-                        <td class="td-right td-num td-accent-amber">{formatInt(totalCierre)}</td>
-                        <td class="td-right td-num td-accent-green">{formatInt(totalPartidas)}</td>
-
-                        <td class="td-center">
-                          <div class="row-actions">
+                        <td class="td-center td-index">
+                          {#if isLast && canDelete}
                             {#if deletingRowUuid === rowId}
-                              <button
-                                type="button"
-                                class="btn-row btn-confirm-del"
-                                on:click={() => confirmDeleteRow(rowId)}
-                              >
-                                Confirmar
-                              </button>
-                              <button
-                                type="button"
-                                class="btn-row btn-cancel-del"
-                                on:click={() => (deletingRowUuid = null)}
-                              >
-                                No
-                              </button>
+                              <div class="del-num-confirm">
+                                <button
+                                  type="button"
+                                  class="btn-num-ok"
+                                  title="Confirmar eliminación"
+                                  aria-label="Confirmar eliminación"
+                                  on:click={() => confirmDeleteRow(rowId)}
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-num-no"
+                                  title="Cancelar"
+                                  aria-label="Cancelar"
+                                  on:click={() => (deletingRowUuid = null)}
+                                >
+                                  ↩
+                                </button>
+                              </div>
                             {:else}
-                              {#if canEdit}
+                              <button
+                                type="button"
+                                class="btn-num-del"
+                                title="Eliminar registro #{idx + 1}"
+                                aria-label="Eliminar último registro"
+                                on:click={() => (deletingRowUuid = rowId)}
+                              >
+                                ✕
+                              </button>
+                            {/if}
+                          {:else}
+                            {idx + 1}
+                          {/if}
+                        </td>
+                        <td class="td-inicios-group">
+                          <div class="inicios-combined-box">
+                            <div class="diag-cell diag-box-inline">
+                              <svg class="diag-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                <line x1="0" y1="100" x2="100" y2="0" stroke="#cbd5e1" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+                              </svg>
+                              <span class="diag-top-left td-num">{formatInt(row.inicio)}</span>
+                              <span class="diag-bottom-right td-num">{formatInt(row.fin)}</span>
+                            </div>
+                            <div class="cartones-stack inicios-cartones-meta">
+                              <span class="td-num td-accent-blue">{formatInt(totalCartones)}</span>
+                              {#if totalCartones > 0}
+                                <span class="series-sub">{formatSeriesLabel(totalCartones)}</span>
+                              {/if}
+                            </div>
+                          </div>
+                        </td>
+                        <!-- Campo único Cierre: [Cierre Inicio] [Cierre Fin] | [Total Cartones Cierre] -->
+                        <td class="td-cierre-group">
+                          <div class="cierre-triple-box">
+                            <div class="cierre-inputs-pair">
+                              <input
+                                id="cierre-inicio-{rowId}"
+                                type="number"
+                                step="1"
+                                class="cierre-mini-input"
+                                class:mini-locked={!isEditingInicio}
+                                class:mini-clickable={isLast && canEdit && !isEditingInicio}
+                                class:mini-active={isEditingInicio}
+                                class:mini-filled={!isEditingInicio && displayCI !== ''}
+                                disabled={!isLast || !canEdit || cierreEdit.saving}
+                                readonly={!isEditingInicio}
+                                placeholder="—"
+                                title={!isLast ? 'Bloqueado: solo se puede modificar el último registro' : hasSavedCierre ? 'Clic para editar Cierre Inicio' : 'Clic para iniciar cierre'}
+                                value={displayCI}
+                                on:click={() => handleClickCierreField(row, 'inicio')}
+                                on:input={(e) => {
+                                  if (!isEditingInicio) return;
+                                  cierreEdit = { ...cierreEdit, cierre_inicio: e.currentTarget.value };
+                                }}
+                                on:keydown={(e) => {
+                                  if (!isEditingInicio) return;
+                                  if (e.key === 'Enter' || e.key === 'Tab') {
+                                    e.preventDefault();
+                                    commitCierreField(row);
+                                  } else if (e.key === 'Escape') {
+                                    closeCierreEdit();
+                                  }
+                                }}
+                                on:blur={() => isEditingInicio && commitCierreField(row)}
+                              />
+
+                              <input
+                                id="cierre-fin-{rowId}"
+                                type="number"
+                                step="1"
+                                class="cierre-mini-input"
+                                class:mini-locked={!isEditingFin}
+                                class:mini-clickable={isLast && canEdit && !isEditingFin}
+                                class:mini-active={isEditingFin}
+                                class:mini-filled={!isEditingFin && displayCF !== ''}
+                                disabled={!isLast || !canEdit || cierreEdit.saving}
+                                readonly={!isEditingFin}
+                                placeholder="—"
+                                title={!isLast ? 'Bloqueado: solo se puede modificar el último registro' : hasSavedCierre ? 'Clic para editar Cierre Fin' : 'Clic para colocar Cierre Fin'}
+                                value={displayCF}
+                                on:click={() => handleClickCierreField(row, 'fin')}
+                                on:input={(e) => {
+                                  if (!isEditingFin) return;
+                                  cierreEdit = { ...cierreEdit, cierre_fin: e.currentTarget.value };
+                                }}
+                                on:keydown={(e) => {
+                                  if (!isEditingFin) return;
+                                  if (e.key === 'Enter' || e.key === 'Tab') {
+                                    e.preventDefault();
+                                    commitCierreField(row);
+                                  } else if (e.key === 'Escape') {
+                                    closeCierreEdit();
+                                  }
+                                }}
+                                on:blur={() => isEditingFin && commitCierreField(row)}
+                              />
+                            </div>
+
+                            <div class="cierre-meta-stack">
+                              <span class="cierre-total-badge" class:has-val={liveTotalCierre > 0}>
+                                {formatInt(liveTotalCierre)}
+                              </span>
+                              {#if isLast && canEdit && hasSavedCierre && !isEditingRow}
                                 <button
                                   type="button"
-                                  class="btn-row btn-edit"
-                                  on:click={() => startEditRow(row)}
+                                  class="btn-clear-cierre"
+                                  title="Borrar cierre"
+                                  on:click={() => clearRowCierre(row)}
                                 >
-                                  Editar
+                                  Borrar cierre
                                 </button>
+                              {:else if liveTotalCierre > 0}
+                                <span class="series-sub">{formatSeriesLabel(liveTotalCierre)}</span>
                               {/if}
-                              {#if canDelete}
-                                <button
-                                  type="button"
-                                  class="btn-row btn-delete"
-                                  on:click={() => (deletingRowUuid = rowId)}
-                                >
-                                  Eliminar
-                                </button>
-                              {/if}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td class="td-right td-num">
+                          <div class="cartones-stack cartones-stack-right">
+                            <span class="td-accent-green">{formatInt(totalPartidas)}</span>
+                            {#if totalPartidas > 0}
+                              <span class="series-sub">{formatSeriesLabel(totalPartidas)}</span>
                             {/if}
                           </div>
                         </td>
@@ -892,13 +1147,37 @@
                 {#if rows.length > 0}
                   <tfoot>
                     <tr class="totals-row">
-                      <td colspan="3" class="td-left">TOTALES ({rows.length})</td>
-                      <td class="td-right td-num">{formatInt(totals.totalCartones)}</td>
-                      <td class="td-right td-num">{formatSeries(totals.totalCartones)}</td>
-                      <td colspan="3"></td>
-                      <td class="td-right td-num">{formatInt(totals.totalCartonesCierre)}</td>
-                      <td class="td-right td-num">{formatInt(totals.totalPartidas)}</td>
-                      <td></td>
+                      <td class="td-center td-num">{rows.length}</td>
+                      <td class="td-inicios-group">
+                        <div class="inicios-combined-box">
+                          <span class="totals-label-inline">TOTALES</span>
+                          <div class="cartones-stack inicios-cartones-meta">
+                            <span class="td-num">{formatInt(totals.totalCartones)}</span>
+                            {#if totals.totalCartones > 0}
+                              <span class="series-sub">{formatSeriesLabel(totals.totalCartones)}</span>
+                            {/if}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="td-cierre-group">
+                        <div class="cierre-triple-box">
+                          <div class="cierre-inputs-pair cierre-inputs-pair-footer"></div>
+                          <div class="cierre-meta-stack">
+                            <span class="td-num td-accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
+                            {#if totals.totalCartonesCierre > 0}
+                              <span class="series-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
+                            {/if}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="td-right td-num">
+                        <div class="cartones-stack cartones-stack-right">
+                          <span>{formatInt(totals.totalPartidas)}</span>
+                          {#if totals.totalPartidas > 0}
+                            <span class="series-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
+                          {/if}
+                        </div>
+                      </td>
                     </tr>
                   </tfoot>
                 {/if}
@@ -925,18 +1204,23 @@
           <div class="metric-card">
             <span class="mc-title">Total Cartones</span>
             <span class="mc-value accent-blue">{formatInt(totals.totalCartones)}</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-title">Series (Total / 6)</span>
-            <span class="mc-value">{formatSeries(totals.totalCartones)}</span>
+            {#if totals.totalCartones > 0}
+              <span class="mc-sub">({formatSeriesLabel(totals.totalCartones)})</span>
+            {/if}
           </div>
           <div class="metric-card">
             <span class="mc-title">Total Cartones Cierre</span>
             <span class="mc-value accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
+            {#if totals.totalCartonesCierre > 0}
+              <span class="mc-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
+            {/if}
           </div>
           <div class="metric-card">
             <span class="mc-title">Total Partidas</span>
             <span class="mc-value accent-green">{formatInt(totals.totalPartidas)}</span>
+            {#if totals.totalPartidas > 0}
+              <span class="mc-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
+            {/if}
           </div>
         </div>
 
@@ -948,8 +1232,7 @@
                   <th class="th-center th-num">N°</th>
                   <th class="th-left">Rango</th>
                   <th class="th-center">Registros</th>
-                  <th class="th-right">Total Cartones</th>
-                  <th class="th-right">Series</th>
+                  <th class="th-left">Total Cartones</th>
                   <th class="th-right">Total Cartones Cierre</th>
                   <th class="th-right">Total Partidas</th>
                 </tr>
@@ -957,7 +1240,7 @@
               <tbody>
                 {#if resumenPorRango.length === 0}
                   <tr>
-                    <td colspan="7" class="td-empty">Aún no hay movimientos registrados en Sube y Baja.</td>
+                    <td colspan="6" class="td-empty">Aún no hay movimientos registrados en Sube y Baja.</td>
                   </tr>
                 {:else}
                   {#each resumenPorRango as g, idx (g.rango)}
@@ -965,10 +1248,30 @@
                       <td class="td-center td-index">{idx + 1}</td>
                       <td class="td-left td-bold">{g.rango}</td>
                       <td class="td-center td-num">{g.registros}</td>
-                      <td class="td-right td-num td-accent-blue">{formatInt(g.totalCartones)}</td>
-                      <td class="td-right td-num">{formatSeries(g.totalCartones)}</td>
-                      <td class="td-right td-num td-accent-amber">{formatInt(g.totalCartonesCierre)}</td>
-                      <td class="td-right td-num td-accent-green">{formatInt(g.totalPartidas)}</td>
+                      <td class="td-left td-num">
+                        <div class="cartones-stack">
+                          <span class="td-accent-blue">{formatInt(g.totalCartones)}</span>
+                          {#if g.totalCartones > 0}
+                            <span class="series-sub">{formatSeriesLabel(g.totalCartones)}</span>
+                          {/if}
+                        </div>
+                      </td>
+                      <td class="td-right td-num">
+                        <div class="cartones-stack cartones-stack-right">
+                          <span class="td-accent-amber">{formatInt(g.totalCartonesCierre)}</span>
+                          {#if g.totalCartonesCierre > 0}
+                            <span class="series-sub">{formatSeriesLabel(g.totalCartonesCierre)}</span>
+                          {/if}
+                        </div>
+                      </td>
+                      <td class="td-right td-num">
+                        <div class="cartones-stack cartones-stack-right">
+                          <span class="td-accent-green">{formatInt(g.totalPartidas)}</span>
+                          {#if g.totalPartidas > 0}
+                            <span class="series-sub">{formatSeriesLabel(g.totalPartidas)}</span>
+                          {/if}
+                        </div>
+                      </td>
                     </tr>
                   {/each}
                 {/if}
@@ -978,10 +1281,30 @@
                   <tr class="totals-row">
                     <td colspan="2" class="td-left">TOTAL GENERAL</td>
                     <td class="td-center td-num">{rows.length}</td>
-                    <td class="td-right td-num">{formatInt(totals.totalCartones)}</td>
-                    <td class="td-right td-num">{formatSeries(totals.totalCartones)}</td>
-                    <td class="td-right td-num">{formatInt(totals.totalCartonesCierre)}</td>
-                    <td class="td-right td-num">{formatInt(totals.totalPartidas)}</td>
+                    <td class="td-left td-num">
+                      <div class="cartones-stack">
+                        <span>{formatInt(totals.totalCartones)}</span>
+                        {#if totals.totalCartones > 0}
+                          <span class="series-sub">{formatSeriesLabel(totals.totalCartones)}</span>
+                        {/if}
+                      </div>
+                    </td>
+                    <td class="td-right td-num">
+                      <div class="cartones-stack cartones-stack-right">
+                        <span class="td-accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
+                        {#if totals.totalCartonesCierre > 0}
+                          <span class="series-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
+                        {/if}
+                      </div>
+                    </td>
+                    <td class="td-right td-num">
+                      <div class="cartones-stack cartones-stack-right">
+                        <span>{formatInt(totals.totalPartidas)}</span>
+                        {#if totals.totalPartidas > 0}
+                          <span class="series-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
+                        {/if}
+                      </div>
+                    </td>
                   </tr>
                 </tfoot>
               {/if}
@@ -1336,6 +1659,112 @@
     cursor: pointer;
   }
 
+  .valor-locked-display {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 6px;
+    background: #e2e8f0;
+    color: #334155;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    box-sizing: border-box;
+    transition: all 0.15s ease;
+  }
+
+  .valor-locked-display:hover {
+    border-color: #94a3b8;
+    background: #dbeafe;
+    color: #1e3a8a;
+  }
+
+  .valor-locked-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .valor-other-sala-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 10px;
+    font-weight: 800;
+  }
+
+  .valor-locked-caret {
+    font-size: 11px;
+    color: #64748b;
+    flex-shrink: 0;
+  }
+
+  .rangos-radio-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .radio-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 11px;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #1e293b;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    user-select: none;
+    box-sizing: border-box;
+    min-width: 0;
+  }
+
+  .radio-option:hover:not(.disabled) {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+  }
+
+  .radio-option.selected {
+    border-color: #2563eb;
+    background: #eff6ff;
+    color: #2563eb;
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(37, 99, 235, 0.12);
+  }
+
+  .radio-option.disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .radio-option input[type="radio"] {
+    margin: 0;
+    width: 15px;
+    height: 15px;
+    accent-color: #2563eb;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .radio-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .inline-error {
     font-size: 12px;
     font-weight: 700;
@@ -1506,9 +1935,7 @@
   .th-center { text-align: center; }
   .th-left { text-align: left; }
   .th-right { text-align: right; }
-  .th-num { width: 42px; }
-  .th-cierre { width: 108px; }
-  .th-actions { width: 145px; }
+  .th-num { width: 52px; }
 
   .datos-row {
     border-bottom: 1px solid #f1f5f9;
@@ -1530,9 +1957,116 @@
   .td-index { font-weight: 700; color: #64748b; }
   .td-bold { font-weight: 700; color: #0f172a; }
   .td-num { font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* Campo único Inicios y Finales: celda diagonal Inicio/Fin + Total Cartones */
+  .th-inicios-group {
+    min-width: 245px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    border-right: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .td-inicios-group {
+    padding: 0 10px 0 0 !important;
+    border-left: 1px solid #e2e8f0;
+    border-right: 1px solid #e2e8f0;
+  }
+
+  .inicios-combined-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .diag-cell {
+    position: relative;
+    height: 44px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .diag-cell.diag-box-inline {
+    width: 118px;
+    min-width: 118px;
+    max-width: 118px;
+    flex: 0 0 118px;
+    border-right: 1px solid #e2e8f0;
+  }
+
+  .inicios-cartones-meta {
+    flex: 1 1 auto;
+    min-width: 115px;
+    padding: 4px 0;
+    white-space: nowrap;
+  }
+
+  .totals-label-inline {
+    width: 118px;
+    min-width: 118px;
+    max-width: 118px;
+    flex: 0 0 118px;
+    padding-left: 10px;
+    box-sizing: border-box;
+    font-size: 12px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: 0.3px;
+  }
+
+  .diag-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .diag-top-left {
+    position: absolute;
+    top: 4px;
+    left: 8px;
+    line-height: 1.1;
+    font-size: 12px;
+  }
+
+  .diag-bottom-right {
+    position: absolute;
+    bottom: 4px;
+    right: 8px;
+    line-height: 1.1;
+    font-size: 12px;
+  }
   .td-accent-blue { color: #1d4ed8; }
   .td-accent-amber { color: #b45309; }
   .td-accent-green { color: #047857; }
+
+  .cartones-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    line-height: 1.2;
+    gap: 2px;
+  }
+
+  .cartones-stack-center {
+    align-items: center;
+  }
+
+  .cartones-stack-right {
+    align-items: flex-end;
+  }
+
+  .series-sub {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+  }
+
+  .mc-sub {
+    font-size: 12px;
+    font-weight: 600;
+    color: #475569;
+  }
 
   .td-empty {
     text-align: center;
@@ -1541,59 +2075,144 @@
     font-size: 13.5px;
   }
 
-  .rango-chip {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: #f3e8ff;
-    color: #6b21a8;
-    font-size: 11.5px;
-    font-weight: 700;
-    white-space: nowrap;
+  /* Campo único Cierre: [Cierre Inicio] [Cierre Fin] | [Total Cartones Cierre] */
+  .th-cierre-group {
+    min-width: 285px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    border-right: 1px solid rgba(255, 255, 255, 0.14);
   }
 
-  /* Inputs inline de Cierre Inicio y Cierre Fin */
-  .inline-cierre-input {
-    width: 92px;
-    padding: 5px 8px;
+  .td-cierre-group {
+    padding: 0 10px 0 0 !important;
+    border-left: 1px solid #e2e8f0;
+    border-right: 1px solid #e2e8f0;
+  }
+
+  .cierre-triple-box {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .cierre-inputs-pair {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 174px;
+    min-width: 174px;
+    flex: 0 0 174px;
+    height: 44px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-right: 1px solid #e2e8f0;
+  }
+
+  .cierre-inputs-pair-footer {
+    height: auto;
+    min-height: 36px;
+  }
+
+  .cierre-mini-input {
+    width: 74px;
+    height: 30px;
+    padding: 0 7px;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
     background: #ffffff;
     color: #0f172a;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 700;
     text-align: right;
     font-variant-numeric: tabular-nums;
     box-sizing: border-box;
+    outline: none;
     transition: all 0.15s ease;
   }
 
-  .inline-cierre-input:focus {
-    outline: none;
-    border-color: #2563eb;
+  .cierre-mini-input.mini-locked {
+    background: #f1f5f9;
+    color: #94a3b8;
+    border-color: #e2e8f0;
+  }
+
+  .cierre-mini-input.mini-locked.mini-filled {
+    background: #f8fafc;
+    color: #1e293b;
+    border-color: #cbd5e1;
+  }
+
+  .cierre-mini-input.mini-clickable {
+    cursor: pointer;
+    border-style: dashed;
+    border-color: #cbd5e1;
+  }
+
+  .cierre-mini-input.mini-clickable:hover {
+    border-color: #3b82f6;
+    background: #eff6ff;
+    color: #1d4ed8;
+  }
+
+  .cierre-mini-input.mini-active {
+    background: #ffffff;
+    color: #0f172a;
+    border: 1.5px solid #2563eb;
     box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
   }
 
-  .inline-cierre-input.cierre-locked {
-    background: #f1f5f9;
-    color: #64748b;
-    border-style: dashed;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  .inline-cierre-input.cierre-locked.cierre-filled {
-    background: #eff6ff;
-    color: #1d4ed8;
-    border-color: #93c5fd;
-  }
-
-  .inline-cierre-input.cierre-disabled,
-  .inline-cierre-input:disabled {
+  .cierre-mini-input:disabled {
     background: #f1f5f9;
     color: #94a3b8;
     border-color: #e2e8f0;
     cursor: not-allowed;
+  }
+
+  .cierre-mini-input:disabled.mini-filled {
+    color: #334155;
+  }
+
+  .cierre-meta-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    min-width: 112px;
+    gap: 2px;
+    line-height: 1.2;
+    margin-left: 4px;
+  }
+
+  .cierre-total-badge {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #94a3b8;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cierre-total-badge.has-val {
+    color: #b45309;
+  }
+
+  .btn-clear-cierre {
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    padding: 1px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+
+  .btn-clear-cierre:hover {
+    background: #fee2e2;
+    border-color: #f87171;
   }
 
   .totals-row {
@@ -1603,48 +2222,61 @@
     color: #0f172a;
   }
 
-  .row-actions {
+  .btn-num-del {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1;
+    padding: 0;
+    cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-  }
-
-  .btn-row {
-    padding: 4px 9px;
-    border-radius: 6px;
-    font-size: 11.5px;
-    font-weight: 700;
-    cursor: pointer;
     transition: all 0.15s ease;
   }
 
-  .btn-edit {
-    background: #ffffff;
-    color: #2563eb;
-    border: 1px solid #bfdbfe;
+  .btn-num-del:hover {
+    background: #fee2e2;
+    border-color: #f87171;
   }
 
-  .btn-edit:hover { background: #eff6ff; }
-
-  .btn-delete {
-    background: #ffffff;
-    color: #dc2626;
-    border: 1px solid #fecaca;
+  .del-num-confirm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
   }
 
-  .btn-delete:hover { background: #fef2f2; }
+  .btn-num-ok,
+  .btn-num-no {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1;
+    padding: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
 
-  .btn-confirm-del {
+  .btn-num-ok {
+    border: 1px solid #dc2626;
     background: #dc2626;
     color: #ffffff;
-    border: 1px solid #dc2626;
   }
 
-  .btn-cancel-del {
+  .btn-num-no {
+    border: 1px solid #cbd5e1;
     background: #f1f5f9;
     color: #334155;
-    border: 1px solid #cbd5e1;
   }
 
   /* Pestaña Resumen */

@@ -9147,7 +9147,8 @@ export async function getLibrosBingoModel(params = {}) {
     'uuid': 'l.created_at',
     'created_at': 'l.created_at',
     'descripcion': 'l.descripcion',
-    'sala_nombre': 's.nombre'
+    'sala_nombre': 's.nombre',
+    'total_partidas': 'COALESCE(agg.total_partidas, 0)'
   };
 
   const orderCol = allowedSortColumns[sortBy] || 'l.created_at';
@@ -9172,10 +9173,40 @@ export async function getLibrosBingoModel(params = {}) {
       l.sala_uuid AS sala_id,
       s.nombre AS sala_nombre,
       s.nombre_comercial AS sala_nombre_comercial,
+      COALESCE(agg.total_registros, 0)::int AS total_registros,
+      COALESCE(agg.total_cartones, 0)::int AS total_cartones,
+      COALESCE(agg.total_cartones_cierre, 0)::int AS total_cartones_cierre,
+      COALESCE(agg.total_partidas, 0)::int AS total_partidas,
       l.created_at,
       l.updated_at
     FROM libros_bingo l
     LEFT JOIN salas s ON l.sala_uuid = s.uuid
+    LEFT JOIN (
+      SELECT
+        sb.libro_bingo_uuid,
+        COUNT(sb.uuid)::int AS total_registros,
+        COALESCE(SUM(GREATEST(0, sb.fin - sb.inicio)), 0)::int AS total_cartones,
+        COALESCE(SUM(
+          CASE
+            WHEN sb.cierre_inicio IS NOT NULL AND sb.cierre_fin IS NOT NULL AND sb.cierre_fin >= sb.cierre_inicio
+            THEN (sb.cierre_fin - sb.cierre_inicio)
+            ELSE 0
+          END
+        ), 0)::int AS total_cartones_cierre,
+        (
+          COALESCE(SUM(GREATEST(0, sb.fin - sb.inicio)), 0) +
+          COALESCE(SUM(
+            CASE
+              WHEN sb.cierre_inicio IS NOT NULL AND sb.cierre_fin IS NOT NULL AND sb.cierre_fin >= sb.cierre_inicio
+              THEN (sb.cierre_fin - sb.cierre_inicio)
+              ELSE 0
+            END
+          ), 0)
+        )::int AS total_partidas
+      FROM sube_y_baja_libro_bingo sb
+      WHERE COALESCE(sb.is_deleted, false) = false
+      GROUP BY sb.libro_bingo_uuid
+    ) agg ON agg.libro_bingo_uuid = l.uuid
   `;
 
   let data;
@@ -9713,6 +9744,10 @@ export async function getSubeYBajaLibroBingoModel(libroBingoId) {
       sb.libro_bingo_uuid,
       sb.rango_bingo_uuid,
       rb.nombre AS rango_nombre,
+      sb.valor_carton_uuid,
+      vc.nombre AS valor_carton_nombre,
+      vc.valor_real,
+      vc.valor_alka,
       sb.inicio,
       sb.fin,
       sb.cierre_inicio,
@@ -9723,6 +9758,7 @@ export async function getSubeYBajaLibroBingoModel(libroBingoId) {
       sb.updated_at
     FROM sube_y_baja_libro_bingo sb
     LEFT JOIN rangos_bingo rb ON sb.rango_bingo_uuid = rb.uuid
+    LEFT JOIN valores_cartones vc ON sb.valor_carton_uuid = vc.uuid
     WHERE sb.libro_bingo_uuid = ${targetLibroUuid}::uuid
       AND COALESCE(sb.is_deleted, false) = false
     ORDER BY COALESCE(sb.orden, 0) ASC, sb.created_at ASC, sb.uuid ASC
@@ -9763,12 +9799,17 @@ export async function createSubeYBajaLibroBingoModel(data) {
   if (cierreFinNum !== null && cierreInicioNum === null) {
     throw new Error('Debe indicar Cierre Inicio antes de Cierre Fin');
   }
+  if (cierreInicioNum !== null && cierreInicioNum < finNum) {
+    throw new Error('Cierre Inicio no puede ser menor a Fin');
+  }
   if (cierreInicioNum !== null && cierreFinNum !== null && cierreInicioNum > cierreFinNum) {
     throw new Error('Cierre Inicio no puede ser mayor a Cierre Fin');
   }
 
   const rangoRaw = data.rango_bingo_uuid || data.rango_uuid || null;
   const targetRangoUuid = (rangoRaw && isUuid(String(rangoRaw).trim())) ? String(rangoRaw).trim() : null;
+  const valorRaw = data.valor_carton_uuid || data.valor_uuid || null;
+  const targetValorUuid = (valorRaw && isUuid(String(valorRaw).trim())) ? String(valorRaw).trim() : null;
   const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
 
   if (isPgConnected && sql) {
@@ -9782,12 +9823,13 @@ export async function createSubeYBajaLibroBingoModel(data) {
 
     const rows = await sql`
       INSERT INTO sube_y_baja_libro_bingo (
-        uuid, libro_bingo_uuid, rango_bingo_uuid, inicio, fin, cierre_inicio, cierre_fin, orden
+        uuid, libro_bingo_uuid, rango_bingo_uuid, valor_carton_uuid, inicio, fin, cierre_inicio, cierre_fin, orden
       )
       VALUES (
         ${newUuid}::uuid,
         ${targetLibroUuid}::uuid,
         ${targetRangoUuid ? sql`${targetRangoUuid}::uuid` : sql`NULL`},
+        ${targetValorUuid ? sql`${targetValorUuid}::uuid` : sql`NULL`},
         ${inicioNum},
         ${finNum},
         ${cierreInicioNum},
@@ -9801,6 +9843,14 @@ export async function createSubeYBajaLibroBingoModel(data) {
       const rRows = await sql`SELECT nombre FROM rangos_bingo WHERE uuid = ${created.rango_bingo_uuid}::uuid LIMIT 1`;
       if (rRows[0]) created.rango_nombre = rRows[0].nombre;
     }
+    if (created && created.valor_carton_uuid) {
+      const vRows = await sql`SELECT nombre, valor_real, valor_alka FROM valores_cartones WHERE uuid = ${created.valor_carton_uuid}::uuid LIMIT 1`;
+      if (vRows[0]) {
+        created.valor_carton_nombre = vRows[0].nombre;
+        created.valor_real = vRows[0].valor_real;
+        created.valor_alka = vRows[0].valor_alka;
+      }
+    }
     return created;
   }
 
@@ -9809,6 +9859,7 @@ export async function createSubeYBajaLibroBingoModel(data) {
     uuid: newUuid,
     libro_bingo_uuid: targetLibroUuid,
     rango_bingo_uuid: targetRangoUuid,
+    valor_carton_uuid: targetValorUuid,
     inicio: inicioNum,
     fin: finNum,
     cierre_inicio: cierreInicioNum,
@@ -9840,6 +9891,18 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
       throw new Error('Registro de Sube y Baja no encontrado');
     }
     const current = curRows[0];
+
+    // Solo el último registro activo de este libro puede ser modificado
+    const latestRows = await sql`
+      SELECT uuid FROM sube_y_baja_libro_bingo
+      WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+      ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
+      LIMIT 1
+    `;
+    if (latestRows.length > 0 && String(latestRows[0].uuid) !== targetUuid) {
+      throw new Error('Solo se puede modificar el último registro de Sube y Baja');
+    }
 
     const nextInicio = (data.inicio !== undefined && data.inicio !== null && String(data.inicio).trim() !== '')
       ? Math.trunc(Number(data.inicio))
@@ -9878,6 +9941,9 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
     if (nextCierreInicio === null) {
       nextCierreFin = null;
     }
+    if (nextCierreInicio !== null && nextCierreInicio < nextFin) {
+      throw new Error('Cierre Inicio no puede ser menor a Fin');
+    }
     if (nextCierreInicio !== null && nextCierreFin !== null && nextCierreInicio > nextCierreFin) {
       throw new Error('Cierre Inicio no puede ser mayor a Cierre Fin');
     }
@@ -9888,10 +9954,17 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
       nextRangoUuid = (rVal && isUuid(String(rVal).trim())) ? String(rVal).trim() : null;
     }
 
+    let nextValorUuid = current.valor_carton_uuid;
+    if (Object.prototype.hasOwnProperty.call(data, 'valor_carton_uuid') || Object.prototype.hasOwnProperty.call(data, 'valor_uuid')) {
+      const vVal = data.valor_carton_uuid !== undefined ? data.valor_carton_uuid : data.valor_uuid;
+      nextValorUuid = (vVal && isUuid(String(vVal).trim())) ? String(vVal).trim() : null;
+    }
+
     const rows = await sql`
       UPDATE sube_y_baja_libro_bingo
       SET
         rango_bingo_uuid = ${nextRangoUuid ? sql`${nextRangoUuid}::uuid` : sql`NULL`},
+        valor_carton_uuid = ${nextValorUuid ? sql`${nextValorUuid}::uuid` : sql`NULL`},
         inicio = ${nextInicio},
         fin = ${nextFin},
         cierre_inicio = ${nextCierreInicio},
@@ -9907,6 +9980,18 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
     } else if (updated) {
       updated.rango_nombre = null;
     }
+    if (updated && updated.valor_carton_uuid) {
+      const vRows = await sql`SELECT nombre, valor_real, valor_alka FROM valores_cartones WHERE uuid = ${updated.valor_carton_uuid}::uuid LIMIT 1`;
+      if (vRows[0]) {
+        updated.valor_carton_nombre = vRows[0].nombre;
+        updated.valor_real = vRows[0].valor_real;
+        updated.valor_alka = vRows[0].valor_alka;
+      }
+    } else if (updated) {
+      updated.valor_carton_nombre = null;
+      updated.valor_real = null;
+      updated.valor_alka = null;
+    }
     return updated;
   }
 
@@ -9914,7 +9999,33 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
 }
 
 export async function deleteSubeYBajaLibroBingoModel(rowId) {
-  return await deleteEntityDynamic('sube_y_baja_libro_bingo', 'registro de sube y baja', rowId);
+  if (!rowId || !isUuid(String(rowId).trim())) {
+    throw new Error('UUID de registro inválido');
+  }
+  const targetUuid = String(rowId).trim();
+
+  if (isPgConnected && sql) {
+    const curRows = await sql`
+      SELECT uuid, libro_bingo_uuid FROM sube_y_baja_libro_bingo
+      WHERE uuid = ${targetUuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+      LIMIT 1
+    `;
+    if (curRows.length > 0) {
+      const latestRows = await sql`
+        SELECT uuid FROM sube_y_baja_libro_bingo
+        WHERE libro_bingo_uuid = ${curRows[0].libro_bingo_uuid}::uuid
+          AND COALESCE(is_deleted, false) = false
+        ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
+        LIMIT 1
+      `;
+      if (latestRows.length > 0 && String(latestRows[0].uuid) !== targetUuid) {
+        throw new Error('Solo se puede eliminar el último registro de Sube y Baja');
+      }
+    }
+  }
+
+  return await deleteEntityDynamic('sube_y_baja_libro_bingo', 'registro de sube y baja', targetUuid);
 }
 
 // --- DROP DE MESAS (CECOM: LIBRO DROP) ---
