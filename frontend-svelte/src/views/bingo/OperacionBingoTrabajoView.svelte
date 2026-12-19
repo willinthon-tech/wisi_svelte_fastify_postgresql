@@ -42,8 +42,28 @@
   let editingRowUuid = null;
   let savingForm = false;
   let deletingRowUuid = null;
+  let deletingInProgress = false;
   let inicioInputEl = null;
   let finInputEl = null;
+
+  // Modal de edición rápida cronológica (para el último registro de cada valor que no sea el último global)
+  let quickEditModal = {
+    open: false,
+    row: null,
+    rowId: '',
+    rowNumber: 0,
+    valorNombre: '',
+    valorColor: '#3b82f6',
+    rangoNombre: '',
+    rowTime: '',
+    inicio: '',
+    fin: '',
+    cierreFin: '',
+    inicioEditable: true,
+    prevSameValorInfo: null,
+    saving: false
+  };
+  let quickEditFinEl = null;
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -520,6 +540,178 @@
     }
   }
 
+  async function handleDeleteGlobalLastDirect(rowId) {
+    if (!canDelete || deletingInProgress || !rowId) return;
+    deletingInProgress = true;
+    try {
+      await confirmDeleteRow(rowId);
+      await focusFinInput();
+    } finally {
+      deletingInProgress = false;
+    }
+  }
+
+  // --- MODAL DE EDICIÓN RÁPIDA CRONOLÓGICA (ÚLTIMO DE CADA VALOR) ---
+  $: qeInicioNum = String(quickEditModal.inicio).trim() !== '' ? Math.trunc(Number(quickEditModal.inicio)) : NaN;
+  $: qeFinNum = String(quickEditModal.fin).trim() !== '' ? Math.trunc(Number(quickEditModal.fin)) : NaN;
+  $: qeHasInicioFin = !Number.isNaN(qeInicioNum) && !Number.isNaN(qeFinNum);
+  $: qeRangeInvalid = qeHasInicioFin && qeInicioNum > qeFinNum;
+  $: qeTotalCartones = qeHasInicioFin && !qeRangeInvalid ? ((qeFinNum - qeInicioNum) + 1) : 0;
+
+  $: qeCierreInicioNum = !Number.isNaN(qeFinNum) ? qeFinNum + 1 : NaN;
+  $: qeRawCierreFin = String(quickEditModal.cierreFin ?? '').trim();
+  $: qeHasCierreInput = qeRawCierreFin !== '' && Number(qeRawCierreFin) !== 0;
+  $: qeCierreFinNum = qeHasCierreInput ? Math.trunc(Number(qeRawCierreFin)) : NaN;
+  $: qeCierreInvalid =
+    qeHasCierreInput &&
+    (Number.isNaN(qeCierreFinNum) || Number.isNaN(qeCierreInicioNum) || qeCierreFinNum < qeCierreInicioNum);
+  $: qeTotalCierre = qeHasCierreInput && !qeCierreInvalid ? ((qeCierreFinNum - qeCierreInicioNum) + 1) : 0;
+  $: qeTotalPartida = qeTotalCartones + qeTotalCierre;
+
+  async function openQuickEditModal(row, rowNumber) {
+    if (!canEdit || !row) return;
+    const rowId = String(row.uuid || row.id || '');
+    const rawVid = String(row.valor_carton_uuid || '').trim();
+    const matchedValor = rawVid
+      ? allValoresCartones.find((v) => String(v.uuid || v.id) === rawVid)
+      : null;
+
+    // Buscar registro anterior del mismo valor_carton_uuid para referencia cronológica
+    const rowIdxInRows = rows.findIndex((r) => String(r.uuid || r.id) === rowId);
+    let prevSameValorInfo = null;
+    if (rowIdxInRows > 0) {
+      for (let i = rowIdxInRows - 1; i >= 0; i--) {
+        if (String(rows[i].valor_carton_uuid || '').trim() === rawVid) {
+          const prevRow = rows[i];
+          const hasPrevCF =
+            prevRow.cierre_fin !== null &&
+            prevRow.cierre_fin !== undefined &&
+            String(prevRow.cierre_fin).trim() !== '';
+          const prevEnd = hasPrevCF ? prevRow.cierre_fin : prevRow.fin;
+          prevSameValorInfo = {
+            rowNumber: i + 1,
+            finalVal: prevEnd !== null && prevEnd !== undefined ? Math.trunc(Number(prevEnd)) : null
+          };
+          break;
+        }
+      }
+    }
+
+    const isValorInicioEditable = Boolean(matchedValor?.inicio_editable);
+    const canEditInicio = !prevSameValorInfo || isValorInicioEditable;
+
+    const matchedRango = row.rango_bingo_uuid
+      ? rangosSala.find((rg) => String(rg.uuid || rg.id) === String(row.rango_bingo_uuid))
+      : null;
+
+    const hasCF =
+      row.cierre_fin !== null &&
+      row.cierre_fin !== undefined &&
+      String(row.cierre_fin).trim() !== '';
+
+    quickEditModal = {
+      open: true,
+      row,
+      rowId,
+      rowNumber,
+      valorNombre: row.valor_carton_nombre || matchedValor?.nombre || 'Sin Valor',
+      valorColor: getRowValorColor(row) || '#3b82f6',
+      rangoNombre: row.rango_nombre || matchedRango?.nombre || '',
+      rowTime: formatTimeCaracas(row.created_at),
+      inicio: row.inicio !== null && row.inicio !== undefined ? String(row.inicio) : '',
+      fin: row.fin !== null && row.fin !== undefined ? String(row.fin) : '',
+      cierreFin: hasCF ? String(row.cierre_fin) : '',
+      inicioEditable: canEditInicio,
+      prevSameValorInfo,
+      saving: false
+    };
+
+    await tick();
+    if (quickEditFinEl) {
+      quickEditFinEl.focus();
+      quickEditFinEl.select();
+    }
+  }
+
+  function closeQuickEditModal() {
+    if (quickEditModal.saving) return;
+    quickEditModal = { ...quickEditModal, open: false, row: null, rowId: '' };
+  }
+
+  function handleQuickEditWindowKeydown(e) {
+    if (quickEditModal.open && e.key === 'Escape') {
+      e.preventDefault();
+      closeQuickEditModal();
+    }
+  }
+
+  async function saveQuickEditModal() {
+    if (!quickEditModal.open || !quickEditModal.rowId || quickEditModal.saving) return;
+
+    if (String(quickEditModal.inicio).trim() === '' || String(quickEditModal.fin).trim() === '') {
+      triggerToast('Debe completar los campos Inicio y Fin', 'warning');
+      return;
+    }
+    if (Number.isNaN(qeInicioNum) || Number.isNaN(qeFinNum)) {
+      triggerToast('Inicio y Fin deben ser números válidos', 'warning');
+      return;
+    }
+    if (qeInicioNum > qeFinNum) {
+      triggerToast('Inicio no puede ser mayor a Fin', 'error');
+      return;
+    }
+
+    let ciPayload = null;
+    let cfPayload = null;
+    if (qeHasCierreInput) {
+      if (Number.isNaN(qeCierreFinNum)) {
+        triggerToast('Cierre Fin debe ser un número válido', 'warning');
+        return;
+      }
+      if (qeCierreFinNum < qeCierreInicioNum) {
+        triggerToast(`Cierre Fin no puede ser menor a Cierre Inicio (${formatInt(qeCierreInicioNum)})`, 'error');
+        return;
+      }
+      ciPayload = qeCierreInicioNum;
+      cfPayload = qeCierreFinNum;
+    }
+
+    quickEditModal = { ...quickEditModal, saving: true };
+    let savedOk = false;
+    try {
+      const res = await fetch(
+        toBackendUrl(`/api/master/libros-bingo/${libroBingoId}/sube-y-baja/${quickEditModal.rowId}`),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            inicio: qeInicioNum,
+            fin: qeFinNum,
+            cierre_inicio: ciPayload,
+            cierre_fin: cfPayload
+          })
+        }
+      );
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || 'Error al actualizar el registro');
+      }
+
+      triggerToast(`Partida #${quickEditModal.rowNumber} actualizada`, 'success');
+      await loadSubeYBajaRows(libroBingoId, true);
+      savedOk = true;
+    } catch (err) {
+      triggerToast(err.message || 'Error al actualizar el registro', 'error');
+    } finally {
+      quickEditModal = { ...quickEditModal, saving: false };
+    }
+
+    if (savedOk) {
+      closeQuickEditModal();
+      await focusFinInput();
+    }
+  }
+
   // --- INTERACCIÓN CAMPO ÚNICO DE CIERRE (Cierre Inicio + Cierre Fin + Total Cartones Cierre) ---
   function isLastRow(row) {
     if (!row || rows.length === 0) return false;
@@ -644,6 +836,19 @@
   // Orden inverso para mostrar en tabla: la última partida sale arriba y la #1 abajo
   let displayRows = [];
   $: displayRows = Array.isArray(rows) ? [...rows].reverse() : [];
+
+  // Set con el UUID del último registro activo de cada valor_carton_uuid
+  $: lastRowIdsByValor = (() => {
+    const map = new Map();
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const valKey = String(r.valor_carton_uuid || '').trim() || '__sin_valor__';
+        const rid = String(r.uuid || r.id || '');
+        if (rid) map.set(valKey, rid);
+      }
+    }
+    return new Set(map.values());
+  })();
 
   // Totales reactivos para footer y pestaña Resumen
   $: totals = rows.reduce(
@@ -871,6 +1076,8 @@
     if (unsubWs) unsubWs();
   });
 </script>
+
+<svelte:window on:keydown={handleQuickEditWindowKeydown} />
 
 <div class="bingo-trabajo-container">
   <!-- Top Header Bar -->
@@ -1179,19 +1386,61 @@
                       {@const hasSavedCierre = (row.cierre_inicio !== null && row.cierre_inicio !== undefined) || (row.cierre_fin !== null && row.cierre_fin !== undefined)}
                       {@const rowTime = formatTimeCaracas(row.created_at)}
                       {@const rowValorColor = getRowValorColor(row)}
+                      {@const isLastOfValor = lastRowIdsByValor.has(rowId)}
+                      {@const isGlobalLast = isLast}
+                      {@const canClickGlobalDelete = isGlobalLast && canDelete}
+                      {@const canClickQuickEdit = isLastOfValor && !isGlobalLast && canEdit}
                       <tr class="datos-row" class:row-editing={editingRowUuid === rowId}>
                         <td
                           class="td-center td-index"
                           class:td-index-colored={Boolean(rowValorColor)}
+                          class:td-index-last-valor={isLastOfValor}
+                          class:td-index-clickable={canClickGlobalDelete || canClickQuickEdit}
+                          class:td-index-global-delete={canClickGlobalDelete}
+                          class:td-index-quick-edit={canClickQuickEdit}
+                          class:td-index-busy={isGlobalLast && deletingInProgress}
                           style={rowValorColor ? `background-color: ${rowValorColor};` : ''}
-                          title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
                         >
-                          <div class="num-time-stack">
-                            <span class="row-num-val">{rowNumber}</span>
-                            {#if rowTime}
-                              <span class="row-time-tiny">{rowTime}</span>
-                            {/if}
-                          </div>
+                          {#if canClickGlobalDelete}
+                            <button
+                              type="button"
+                              class="index-cell-btn"
+                              disabled={deletingInProgress}
+                              title="Clic para eliminar directamente la última partida (#{rowNumber})"
+                              on:click={() => handleDeleteGlobalLastDirect(rowId)}
+                            >
+                              <span class="num-time-stack">
+                                <span class="row-num-val">{rowNumber}</span>
+                                {#if rowTime}
+                                  <span class="row-time-tiny">{rowTime}</span>
+                                {/if}
+                              </span>
+                            </button>
+                          {:else if canClickQuickEdit}
+                            <button
+                              type="button"
+                              class="index-cell-btn"
+                              title="Clic para edición rápida — {row.valor_carton_nombre || 'Valor'} (#{rowNumber})"
+                              on:click={() => openQuickEditModal(row, rowNumber)}
+                            >
+                              <span class="num-time-stack">
+                                <span class="row-num-val">{rowNumber}</span>
+                                {#if rowTime}
+                                  <span class="row-time-tiny">{rowTime}</span>
+                                {/if}
+                              </span>
+                            </button>
+                          {:else}
+                            <div
+                              class="num-time-stack"
+                              title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
+                            >
+                              <span class="row-num-val">{rowNumber}</span>
+                              {#if rowTime}
+                                <span class="row-time-tiny">{rowTime}</span>
+                              {/if}
+                            </div>
+                          {/if}
                         </td>
                         <td class="td-inicios-group">
                           <div class="inicios-combined-box">
@@ -1306,46 +1555,12 @@
                   {/if}
                 </tbody>
                 {#if rows.length > 0}
-                  {@const lastRow = rows[rows.length - 1]}
-                  {@const lastRowId = String(lastRow?.uuid || lastRow?.id || '')}
                   <tfoot>
                     <tr class="totals-row">
-                      <td colspan="2" class="td-inicios-group td-footer-merged">
+                      <td class="td-center td-num">{rows.length}</td>
+                      <td class="td-inicios-group">
                         <div class="inicios-combined-box">
-                          <div class="footer-delete-slot">
-                            {#if canDelete && lastRowId}
-                              {#if deletingRowUuid === lastRowId}
-                                <div class="footer-del-confirm">
-                                  <span class="footer-del-ask">¿Borrar #{rows.length}?</span>
-                                  <button
-                                    type="button"
-                                    class="btn-footer-del-ok"
-                                    on:click={() => confirmDeleteRow(lastRowId)}
-                                  >
-                                    Sí
-                                  </button>
-                                  <button
-                                    type="button"
-                                    class="btn-footer-del-no"
-                                    on:click={() => (deletingRowUuid = null)}
-                                  >
-                                    No
-                                  </button>
-                                </div>
-                              {:else}
-                                <button
-                                  type="button"
-                                  class="btn-footer-del-last"
-                                  title="Eliminar el último registro (#{rows.length})"
-                                  on:click={() => (deletingRowUuid = lastRowId)}
-                                >
-                                  Borrar registro #{rows.length}
-                                </button>
-                              {/if}
-                            {:else}
-                              <span class="totals-label-inline">TOTALES ({rows.length})</span>
-                            {/if}
-                          </div>
+                          <span class="totals-label-inline">TOTALES</span>
                           <div class="cartones-stack inicios-cartones-meta">
                             <span class="td-num">{formatInt(totals.totalCartones)}</span>
                             {#if totals.totalCartones > 0}
@@ -1516,6 +1731,202 @@
     {/if}
   {/if}
 </div>
+
+{#if quickEditModal.open}
+  <div
+    class="qe-modal-backdrop"
+    role="presentation"
+    on:click|self={closeQuickEditModal}
+  >
+    <div
+      class="qe-modal-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="qe-modal-title"
+    >
+      <div class="qe-modal-header">
+        <div class="qe-header-info">
+          <div class="qe-title-line">
+            <span
+              class="qe-color-dot"
+              style="background-color: {quickEditModal.valorColor};"
+            ></span>
+            <h3 id="qe-modal-title" class="qe-modal-title">
+              Edición rápida · Partida #{quickEditModal.rowNumber}
+            </h3>
+          </div>
+          <div class="qe-meta-pills">
+            <span class="qe-pill-valor">{quickEditModal.valorNombre}</span>
+            {#if quickEditModal.rangoNombre}
+              <span class="qe-pill-rango">{quickEditModal.rangoNombre}</span>
+            {/if}
+            {#if quickEditModal.rowTime}
+              <span class="qe-pill-time">{quickEditModal.rowTime}</span>
+            {/if}
+          </div>
+        </div>
+        <button
+          type="button"
+          class="qe-close-btn"
+          aria-label="Cerrar"
+          disabled={quickEditModal.saving}
+          on:click={closeQuickEditModal}
+        >
+          ✕
+        </button>
+      </div>
+
+      <form class="qe-modal-body" on:submit|preventDefault={saveQuickEditModal}>
+        <!-- Paso 1: Inicios y Finales -->
+        <div class="qe-section">
+          <div class="qe-section-head">
+            <span class="qe-step-badge">1</span>
+            <span class="qe-section-title">Inicios y Finales</span>
+          </div>
+
+          <div class="qe-grid-2">
+            <div class="qe-field">
+              <label for="qe-inicio" class="qe-label">Inicio</label>
+              <input
+                id="qe-inicio"
+                type="number"
+                step="1"
+                class="qe-input"
+                class:qe-input-locked={!quickEditModal.inicioEditable}
+                class:qe-input-error={qeRangeInvalid}
+                disabled={!quickEditModal.inicioEditable || quickEditModal.saving}
+                bind:value={quickEditModal.inicio}
+              />
+              {#if !quickEditModal.inicioEditable && quickEditModal.prevSameValorInfo}
+                <span class="qe-field-hint">
+                  Correlativo al #{quickEditModal.prevSameValorInfo.rowNumber} (Fin: {formatInt(quickEditModal.prevSameValorInfo.finalVal)})
+                </span>
+              {/if}
+            </div>
+
+            <div class="qe-field">
+              <label for="qe-fin" class="qe-label">Fin</label>
+              <input
+                id="qe-fin"
+                bind:this={quickEditFinEl}
+                type="number"
+                step="1"
+                class="qe-input"
+                class:qe-input-error={qeRangeInvalid}
+                disabled={quickEditModal.saving}
+                bind:value={quickEditModal.fin}
+              />
+            </div>
+          </div>
+
+          {#if qeRangeInvalid}
+            <div class="qe-feedback qe-feedback-error">
+              Inicio no puede ser mayor a Fin
+            </div>
+          {:else if qeTotalCartones > 0}
+            <div class="qe-feedback qe-feedback-blue">
+              <span>Cartones: <strong>{formatInt(qeTotalCartones)}</strong></span>
+              <span class="qe-feedback-sub">{formatSeriesLabel(qeTotalCartones)}</span>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Paso 2: Cierre -->
+        <div class="qe-section">
+          <div class="qe-section-head qe-section-head-between">
+            <div class="qe-section-head-left">
+              <span class="qe-step-badge qe-step-amber">2</span>
+              <span class="qe-section-title">Cierre</span>
+            </div>
+            {#if qeHasCierreInput}
+              <button
+                type="button"
+                class="qe-clear-cierre-btn"
+                disabled={quickEditModal.saving}
+                on:click={() => {
+                  quickEditModal = { ...quickEditModal, cierreFin: '' };
+                }}
+              >
+                Quitar cierre
+              </button>
+            {/if}
+          </div>
+
+          <div class="qe-grid-2">
+            <div class="qe-field">
+              <label for="qe-cierre-inicio" class="qe-label">Cierre Inicio (Auto)</label>
+              <input
+                id="qe-cierre-inicio"
+                type="text"
+                class="qe-input qe-input-locked"
+                disabled
+                value={!Number.isNaN(qeCierreInicioNum) ? String(qeCierreInicioNum) : '—'}
+              />
+            </div>
+
+            <div class="qe-field">
+              <label for="qe-cierre-fin" class="qe-label">Cierre Fin</label>
+              <input
+                id="qe-cierre-fin"
+                type="number"
+                step="1"
+                class="qe-input"
+                class:qe-input-error={qeCierreInvalid}
+                disabled={quickEditModal.saving}
+                placeholder={!Number.isNaN(qeCierreInicioNum) ? `Ej. ${qeCierreInicioNum}` : 'Opcional'}
+                bind:value={quickEditModal.cierreFin}
+              />
+            </div>
+          </div>
+
+          {#if qeCierreInvalid}
+            <div class="qe-feedback qe-feedback-error">
+              Cierre Fin no puede ser menor a Cierre Inicio ({formatInt(qeCierreInicioNum)})
+            </div>
+          {:else if qeTotalCierre > 0}
+            <div class="qe-feedback qe-feedback-amber">
+              <span>Cierre: <strong>{formatInt(qeTotalCierre)}</strong></span>
+              <span class="qe-feedback-sub">{formatSeriesLabel(qeTotalCierre)}</span>
+            </div>
+          {:else}
+            <div class="qe-feedback qe-feedback-muted">
+              Sin cierre (deja Cierre Fin vacío o en 0 para no aplicar cierre)
+            </div>
+          {/if}
+        </div>
+
+        <!-- Resumen total de la partida -->
+        <div class="qe-total-bar">
+          <span class="qe-total-label">Total Partida</span>
+          <div class="qe-total-right">
+            <span class="qe-total-num">{formatInt(qeTotalPartida)}</span>
+            {#if qeTotalPartida > 0}
+              <span class="qe-total-sub">{formatSeriesLabel(qeTotalPartida)}</span>
+            {/if}
+          </div>
+        </div>
+
+        <div class="qe-modal-footer">
+          <button
+            type="button"
+            class="qe-btn-cancel"
+            disabled={quickEditModal.saving}
+            on:click={closeQuickEditModal}
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            class="qe-btn-save"
+            disabled={quickEditModal.saving || qeRangeInvalid || qeCierreInvalid || !qeHasInicioFin}
+          >
+            {quickEditModal.saving ? 'Guardando...' : 'Guardar cambios'}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}
 
 <style>
   .bingo-trabajo-container {
@@ -2191,6 +2602,417 @@
     opacity: 0.85;
   }
 
+  .td-index.td-index-last-valor {
+    box-shadow: inset 0 0 0 2.5px #000000;
+  }
+
+  .td-index.td-index-clickable {
+    padding: 0 !important;
+  }
+
+  .index-cell-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 44px;
+    padding: 4px 2px;
+    margin: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 0.14s ease, filter 0.14s ease;
+  }
+
+  .td-index-quick-edit .index-cell-btn:hover {
+    filter: brightness(0.92);
+  }
+
+  .td-index-global-delete .index-cell-btn:hover {
+    background: rgba(220, 38, 38, 0.18);
+  }
+
+  .td-index-busy {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+
+  /* Modal de Edición Rápida Cronológica */
+  .qe-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.52);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1200;
+    animation: fadeIn 0.12s ease-out;
+  }
+
+  .qe-modal-card {
+    width: 100%;
+    max-width: 460px;
+    background: #ffffff;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 20px 45px rgba(15, 23, 42, 0.24);
+    overflow: hidden;
+  }
+
+  .qe-modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .qe-header-info {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .qe-title-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .qe-color-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    border: 1.5px solid #000000;
+    flex: 0 0 14px;
+  }
+
+  .qe-modal-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: -0.2px;
+  }
+
+  .qe-meta-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .qe-pill-valor,
+  .qe-pill-rango,
+  .qe-pill-time {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+
+  .qe-pill-valor {
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+
+  .qe-pill-rango {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+  }
+
+  .qe-pill-time {
+    background: #f1f5f9;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .qe-close-btn {
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #475569;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.15s ease;
+  }
+
+  .qe-close-btn:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+
+  .qe-modal-body {
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .qe-section {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .qe-section-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .qe-section-head-between {
+    justify-content: space-between;
+  }
+
+  .qe-section-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .qe-step-badge {
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: #1d4ed8;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qe-step-badge.qe-step-amber {
+    background: #b45309;
+  }
+
+  .qe-section-title {
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #1e293b;
+  }
+
+  .qe-clear-cierre-btn {
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .qe-clear-cierre-btn:hover {
+    background: #fee2e2;
+  }
+
+  .qe-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .qe-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .qe-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+
+  .qe-input {
+    width: 100%;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .qe-input:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  }
+
+  .qe-input.qe-input-locked {
+    background: #e2e8f0;
+    color: #475569;
+    border-color: #cbd5e1;
+    cursor: not-allowed;
+  }
+
+  .qe-input.qe-input-error {
+    border-color: #dc2626;
+    background: #fef2f2;
+  }
+
+  .qe-field-hint {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #64748b;
+  }
+
+  .qe-feedback {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .qe-feedback-blue {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+  }
+
+  .qe-feedback-amber {
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+  }
+
+  .qe-feedback-error {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    font-weight: 700;
+  }
+
+  .qe-feedback-muted {
+    background: #f1f5f9;
+    color: #64748b;
+    font-size: 11px;
+  }
+
+  .qe-feedback-sub {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.9;
+  }
+
+  .qe-total-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+  }
+
+  .qe-total-label {
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #065f46;
+  }
+
+  .qe-total-right {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .qe-total-num {
+    font-size: 17px;
+    font-weight: 900;
+    color: #047857;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .qe-total-sub {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #065f46;
+  }
+
+  .qe-modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding-top: 4px;
+  }
+
+  .qe-btn-cancel {
+    padding: 9px 16px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .qe-btn-cancel:hover {
+    background: #f1f5f9;
+  }
+
+  .qe-btn-save {
+    padding: 9px 18px;
+    border-radius: 8px;
+    border: none;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .qe-btn-save:hover:not(:disabled) {
+    background: #1d4ed8;
+  }
+
+  .qe-btn-save:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   .num-time-stack {
     display: flex;
     flex-direction: column;
@@ -2258,8 +3080,12 @@
     min-width: 118px;
     max-width: 118px;
     flex: 0 0 118px;
+    min-height: 36px;
     padding-left: 10px;
     box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    border-right: 1px solid #e2e8f0;
     font-size: 12px;
     font-weight: 800;
     color: #0f172a;
@@ -2464,80 +3290,6 @@
     border-top: 2px solid #cbd5e1;
     font-weight: 800;
     color: #0f172a;
-  }
-
-  .td-footer-merged {
-    border-left: none !important;
-  }
-
-  .footer-delete-slot {
-    width: 176px;
-    min-width: 176px;
-    max-width: 176px;
-    flex: 0 0 176px;
-    padding: 6px 8px;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-right: 1px solid #e2e8f0;
-  }
-
-  .btn-footer-del-last {
-    width: 100%;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid #fecaca;
-    background: #fef2f2;
-    color: #dc2626;
-    font-size: 11.5px;
-    font-weight: 700;
-    line-height: 1.2;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-  }
-
-  .btn-footer-del-last:hover {
-    background: #fee2e2;
-    border-color: #f87171;
-  }
-
-  .footer-del-confirm {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    width: 100%;
-  }
-
-  .footer-del-ask {
-    font-size: 11px;
-    font-weight: 800;
-    color: #b91c1c;
-    white-space: nowrap;
-  }
-
-  .btn-footer-del-ok,
-  .btn-footer-del-no {
-    padding: 4px 8px;
-    border-radius: 5px;
-    font-size: 11px;
-    font-weight: 800;
-    line-height: 1.1;
-    cursor: pointer;
-  }
-
-  .btn-footer-del-ok {
-    border: 1px solid #dc2626;
-    background: #dc2626;
-    color: #ffffff;
-  }
-
-  .btn-footer-del-no {
-    border: 1px solid #cbd5e1;
-    background: #ffffff;
-    color: #334155;
   }
 
   /* Pestaña Resumen */

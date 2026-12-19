@@ -9914,16 +9914,26 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
     }
     const current = curRows[0];
 
-    // Solo el último registro activo de este libro puede ser modificado
-    const latestRows = await sql`
-      SELECT uuid FROM sube_y_baja_libro_bingo
-      WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
-        AND COALESCE(is_deleted, false) = false
-      ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
-      LIMIT 1
-    `;
-    if (latestRows.length > 0 && String(latestRows[0].uuid) !== targetUuid) {
-      throw new Error('Solo se puede modificar el último registro de Sube y Baja');
+    // Solo el último registro activo de cada valor de cartón en este libro puede ser modificado
+    const latestForValorRows = current.valor_carton_uuid
+      ? await sql`
+          SELECT uuid FROM sube_y_baja_libro_bingo
+          WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
+            AND valor_carton_uuid = ${current.valor_carton_uuid}::uuid
+            AND COALESCE(is_deleted, false) = false
+          ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
+          LIMIT 1
+        `
+      : await sql`
+          SELECT uuid FROM sube_y_baja_libro_bingo
+          WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
+            AND valor_carton_uuid IS NULL
+            AND COALESCE(is_deleted, false) = false
+          ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
+          LIMIT 1
+        `;
+    if (latestForValorRows.length > 0 && String(latestForValorRows[0].uuid) !== targetUuid) {
+      throw new Error('Solo se puede modificar el último registro de cada valor de cartón');
     }
 
     const nextInicio = (data.inicio !== undefined && data.inicio !== null && String(data.inicio).trim() !== '')
