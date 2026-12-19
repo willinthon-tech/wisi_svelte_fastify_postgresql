@@ -9604,6 +9604,7 @@ export async function getValoresCartonesModel(params = {}) {
       vc.valor_real,
       vc.valor_alka,
       COALESCE(vc.color, '#3b82f6') AS color,
+      COALESCE(vc.inicio_editable, false) AS inicio_editable,
       vc.sala_uuid,
       vc.sala_uuid AS sala_id,
       s.nombre AS sala_nombre,
@@ -9630,6 +9631,7 @@ export async function createValorCartonModel(data) {
   if (Number.isNaN(valorReal) || valorReal < 0) throw new Error('Valor real inválido');
   if (Number.isNaN(valorAlka) || valorAlka < 0) throw new Error('Valor alka inválido');
   const cleanColor = String(data.color || '#3b82f6').trim() || '#3b82f6';
+  const inicioEditable = Boolean(data.inicio_editable);
   const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
 
   if (isPgConnected && sql) {
@@ -9645,8 +9647,8 @@ export async function createValorCartonModel(data) {
     }
 
     const rows = await sql`
-      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, color, sala_uuid)
-      VALUES (${newUuid}::uuid, ${cleanNombre}, ${valorReal}, ${valorAlka}, ${cleanColor}, ${targetSalaUuid}::uuid)
+      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, color, inicio_editable, sala_uuid)
+      VALUES (${newUuid}::uuid, ${cleanNombre}, ${valorReal}, ${valorAlka}, ${cleanColor}, ${inicioEditable}, ${targetSalaUuid}::uuid)
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
     const created = rows[0];
@@ -9663,6 +9665,8 @@ export async function createValorCartonModel(data) {
     nombre: cleanNombre,
     valor_real: valorReal,
     valor_alka: valorAlka,
+    color: cleanColor,
+    inicio_editable: inicioEditable,
     sala_uuid: targetSalaUuid,
     sala_id: targetSalaUuid,
     active: 1,
@@ -9684,6 +9688,7 @@ export async function updateValorCartonModel(id, data) {
   if (valorReal !== null && (Number.isNaN(valorReal) || valorReal < 0)) throw new Error('Valor real inválido');
   if (valorAlka !== null && (Number.isNaN(valorAlka) || valorAlka < 0)) throw new Error('Valor alka inválido');
   const cleanColor = data.color !== undefined && String(data.color).trim() ? String(data.color).trim() : null;
+  const inicioEditable = data.inicio_editable !== undefined ? Boolean(data.inicio_editable) : null;
   const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
   const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
 
@@ -9715,6 +9720,7 @@ export async function updateValorCartonModel(id, data) {
         valor_real = COALESCE(${valorReal}, valor_real),
         valor_alka = COALESCE(${valorAlka}, valor_alka),
         color = COALESCE(${cleanColor}, color),
+        inicio_editable = COALESCE(${inicioEditable}, inicio_editable),
         sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
         updated_at = CURRENT_TIMESTAMP
       WHERE uuid = ${targetUuid}::uuid

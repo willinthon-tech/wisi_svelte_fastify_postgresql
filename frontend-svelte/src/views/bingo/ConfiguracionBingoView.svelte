@@ -158,6 +158,7 @@
   let valorReal = "";
   let valorAlka = "";
   let valorColor = "#3b82f6";
+  let valorInicioEditable = false;
   let editingValorUuid = null;
   let deletingValorUuid = null;
 
@@ -199,6 +200,7 @@
     valorReal = "";
     valorAlka = "";
     valorColor = "#3b82f6";
+    valorInicioEditable = false;
     editingValorUuid = null;
     deletingValorUuid = null;
   }
@@ -370,6 +372,7 @@
           valor_real: numReal,
           valor_alka: numAlka,
           color: valorColor || "#3b82f6",
+          inicio_editable: Boolean(valorInicioEditable),
           sala_uuid: selectedSalaUuid
         })
       });
@@ -383,6 +386,7 @@
       valorReal = "";
       valorAlka = "";
       valorColor = "#3b82f6";
+      valorInicioEditable = false;
       editingValorUuid = null;
       await loadValores(selectedSalaUuid);
     } catch (err) {
@@ -398,6 +402,7 @@
     valorReal = item.valor_real !== undefined && item.valor_real !== null ? String(item.valor_real) : "0";
     valorAlka = item.valor_alka !== undefined && item.valor_alka !== null ? String(item.valor_alka) : "0";
     valorColor = item.color || "#3b82f6";
+    valorInicioEditable = Boolean(item.inicio_editable);
     deletingValorUuid = null;
   }
 
@@ -407,6 +412,7 @@
     valorReal = "";
     valorAlka = "";
     valorColor = "#3b82f6";
+    valorInicioEditable = false;
   }
 
   async function confirmDeleteValor(uuid) {
@@ -722,6 +728,22 @@
             </div>
 
             <div class="form-section-box">
+              <label class="checkbox-field-row" for="valor-inicio-editable">
+                <input
+                  id="valor-inicio-editable"
+                  type="checkbox"
+                  class="checkbox-native"
+                  bind:checked={valorInicioEditable}
+                  disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                />
+                <span class="checkbox-text-stack">
+                  <span class="checkbox-title">INICIO EDITABLE</span>
+                  <span class="checkbox-hint">Permite editar el Inicio con doble clic en Sube y Baja</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="form-section-box">
               <div class="color-label-row">
                 <label class="field-label" for="valor-carton-color">COLOR</label>
                 <span class="color-hex-tag">{valorColor.toUpperCase()}</span>
@@ -797,17 +819,18 @@
                     <th class="th-left">Nombre</th>
                     <th class="th-right">Valor Real</th>
                     <th class="th-right">Valor Alt + K</th>
+                    <th class="th-center">Inicio Editable</th>
                     <th class="th-center th-actions">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {#if loadingValores}
                     <tr>
-                      <td colspan="6" class="td-empty">Cargando valores de cartones...</td>
+                      <td colspan="7" class="td-empty">Cargando valores de cartones...</td>
                     </tr>
                   {:else if valores.length === 0}
                     <tr>
-                      <td colspan="6" class="td-empty">
+                      <td colspan="7" class="td-empty">
                         No hay valores de cartones registrados para <b>{selectedSala.nombre}</b>.
                       </td>
                     </tr>
@@ -828,6 +851,13 @@
                         <td class="td-left td-bold">{item.nombre}</td>
                         <td class="td-right td-num">{formatMoney(item.valor_real)}</td>
                         <td class="td-right td-num">{formatMoney(item.valor_alka)}</td>
+                        <td class="td-center">
+                          {#if item.inicio_editable}
+                            <span class="editable-pill yes">🔒 Sí</span>
+                          {:else}
+                            <span class="editable-pill no">No</span>
+                          {/if}
+                        </td>
                         <td class="td-center">
                           <div class="row-actions">
                             {#if deletingValorUuid === itemId}
@@ -1627,5 +1657,63 @@
     background: #f1f5f9;
     color: #334155;
     border: 1px solid #cbd5e1;
+  }
+
+  .checkbox-field-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .checkbox-native {
+    width: 17px;
+    height: 17px;
+    margin-top: 1px;
+    accent-color: #2563eb;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .checkbox-text-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .checkbox-title {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #334155;
+    letter-spacing: 0.3px;
+  }
+
+  .checkbox-hint {
+    font-size: 11px;
+    font-weight: 500;
+    color: #64748b;
+    line-height: 1.3;
+  }
+
+  .editable-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .editable-pill.yes {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fde68a;
+  }
+
+  .editable-pill.no {
+    background: #f1f5f9;
+    color: #64748b;
   }
 </style>

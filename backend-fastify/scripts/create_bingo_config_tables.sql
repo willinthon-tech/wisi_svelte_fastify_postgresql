@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.valores_cartones (
   valor_real NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
   valor_alka NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
   color VARCHAR(20) DEFAULT '#3b82f6',
+  inicio_editable BOOLEAN NOT NULL DEFAULT false,
   sala_uuid UUID NOT NULL REFERENCES public.salas(uuid) ON DELETE CASCADE,
   active INTEGER DEFAULT 1,
   is_deleted BOOLEAN DEFAULT false,

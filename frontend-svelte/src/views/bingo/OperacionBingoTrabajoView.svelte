@@ -367,6 +367,19 @@
   $: isFormRangeInvalid = hasBothBounds && previewInicioNum > previewFinNum;
   $: previewTotalCartones = hasBothBounds && !isFormRangeInvalid ? ((previewFinNum - previewInicioNum) + 1) : null;
 
+  $: isSelectedValorInicioEditable = Boolean(selectedValorObj?.inicio_editable);
+
+  async function unlockInicioOnDblClick() {
+    if (!isInicioLocked || !isSelectedValorInicioEditable) return;
+    if (!canAdd && !editingRowUuid) return;
+    isInicioLocked = false;
+    await tick();
+    if (inicioInputEl) {
+      inicioInputEl.focus();
+      inicioInputEl.select();
+    }
+  }
+
   async function focusFinInput() {
     await tick();
     if (finInputEl && !finInputEl.disabled) {
@@ -982,19 +995,33 @@
               <div class="two-col-inputs">
                 <div>
                   <label class="field-label" for="syb-inicio">INICIO</label>
-                  <input
-                    bind:this={inicioInputEl}
-                    id="syb-inicio"
-                    type="number"
-                    step="1"
-                    class="field-input"
-                    class:field-locked={isInicioLocked}
-                    readonly={isInicioLocked}
-                    placeholder="Ej. 1000"
-                    bind:value={formInicio}
-                    disabled={isInicioLocked || savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
-                    title={isInicioLocked ? 'Correlativo automático según el último registro de este valor' : ''}
-                  />
+                  <div
+                    class="inicio-input-wrap"
+                    on:dblclick={unlockInicioOnDblClick}
+                    title={isInicioLocked && isSelectedValorInicioEditable
+                      ? 'Doble clic para desbloquear y editar Inicio'
+                      : isInicioLocked
+                        ? 'Correlativo automático según el último registro de este valor'
+                        : ''}
+                  >
+                    {#if isInicioLocked && isSelectedValorInicioEditable}
+                      <span class="inicio-lock-icon" aria-hidden="true">🔒</span>
+                    {/if}
+                    <input
+                      bind:this={inicioInputEl}
+                      id="syb-inicio"
+                      type="number"
+                      step="1"
+                      class="field-input"
+                      class:field-locked={isInicioLocked}
+                      class:field-locked-unlockable={isInicioLocked && isSelectedValorInicioEditable}
+                      class:has-lock-icon={isInicioLocked && isSelectedValorInicioEditable}
+                      readonly={isInicioLocked}
+                      placeholder="Ej. 1000"
+                      bind:value={formInicio}
+                      disabled={(isInicioLocked && !isSelectedValorInicioEditable) || savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1784,11 +1811,35 @@
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
   }
 
+  .inicio-input-wrap {
+    position: relative;
+    width: 100%;
+  }
+
+  .inicio-lock-icon {
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .field-input.has-lock-icon {
+    padding-left: 28px;
+  }
+
   .field-input.field-locked {
     background: #e2e8f0;
     color: #475569;
-    cursor: pointer;
+    cursor: not-allowed;
     border-style: dashed;
+  }
+
+  .field-input.field-locked-unlockable {
+    cursor: pointer;
   }
 
   .field-select {
