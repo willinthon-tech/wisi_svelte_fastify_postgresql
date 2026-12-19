@@ -189,13 +189,32 @@
     }
   }
 
+  async function parseJsonSafe(res) {
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    const rawText = await res.text();
+    if (!contentType.includes('application/json')) {
+      const trimmed = rawText.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          return JSON.parse(trimmed);
+        } catch {}
+      }
+      throw new Error(`El servidor respondió HTTP ${res.status} (respuesta HTML/no-JSON; verifica si el backend está activo)`);
+    }
+    try {
+      return rawText ? JSON.parse(rawText) : {};
+    } catch {
+      throw new Error(`Respuesta JSON inválida del servidor (HTTP ${res.status})`);
+    }
+  }
+
   async function loadLibroBingo(id) {
     if (!id) return;
     isLoadingLibro = true;
     loadError = null;
     try {
       const res = await fetch(toBackendUrl(`/api/master/libros-bingo/${id}`));
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || 'No se pudo cargar el libro de bingo');
       }
@@ -221,7 +240,7 @@
     }
     try {
       const res = await fetch(toBackendUrl(`/api/master/rangos-bingo?sala_uuid=${encodeURIComponent(salaUuid)}`));
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (res.ok && json?.success) {
         rangosSala = json.data || [];
         if (rangosSala.length > 0 && !rangosSala.some((r) => String(r.uuid || r.id) === String(formRangoUuid))) {
@@ -250,7 +269,7 @@
   async function loadValoresCartones(libroSalaUuid) {
     try {
       const res = await fetch(toBackendUrl('/api/master/valores-cartones'));
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (res.ok && json?.success) {
         allValoresCartones = json.data || [];
       } else {
@@ -345,7 +364,7 @@
     isLoadingRows = true;
     try {
       const res = await fetch(toBackendUrl(`/api/master/libros-bingo/${id}/sube-y-baja`));
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (res.ok && json?.success) {
         rows = json.data || [];
         closeCierreEdit();
@@ -441,7 +460,7 @@
           valor_carton_uuid: formValorUuid || null
         })
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || 'Error al guardar registro');
       }
@@ -488,7 +507,7 @@
       const res = await fetch(toBackendUrl(`/api/master/libros-bingo/${libroBingoId}/sube-y-baja/${rowUuid}`), {
         method: 'DELETE'
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || json?.success === false) {
         throw new Error(json?.error || json?.message || 'Error al eliminar registro');
       }
@@ -530,7 +549,7 @@
           cierre_fin: cfNum
         })
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || 'Error guardando cierre');
       }
