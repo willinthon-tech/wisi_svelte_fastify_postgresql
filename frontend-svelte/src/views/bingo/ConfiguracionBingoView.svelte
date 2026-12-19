@@ -853,7 +853,7 @@
                         <td class="td-right td-num">{formatMoney(item.valor_alka)}</td>
                         <td class="td-center">
                           {#if item.inicio_editable}
-                            <span class="editable-pill yes">🔒 Sí</span>
+                            <span class="editable-pill yes">Sí</span>
                           {:else}
                             <span class="editable-pill no">No</span>
                           {/if}

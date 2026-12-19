@@ -622,6 +622,10 @@
     await persistRowCierre(row, ciNum, cfNum);
   }
 
+  // Orden inverso para mostrar en tabla: la última partida sale arriba y la #1 abajo
+  let displayRows = [];
+  $: displayRows = Array.isArray(rows) ? [...rows].reverse() : [];
+
   // Totales reactivos para footer y pestaña Resumen
   $: totals = rows.reduce(
     (acc, r) => {
@@ -997,6 +1001,7 @@
                   <label class="field-label" for="syb-inicio">INICIO</label>
                   <div
                     class="inicio-input-wrap"
+                    role="group"
                     on:dblclick={unlockInicioOnDblClick}
                     title={isInicioLocked && isSelectedValorInicioEditable
                       ? 'Doble clic para desbloquear y editar Inicio'
@@ -1136,10 +1141,11 @@
                       </td>
                     </tr>
                   {:else}
-                    {#each rows as row, idx (row.uuid || row.id)}
+                    {#each displayRows as row, visualIdx (row.uuid || row.id)}
+                      {@const rowNumber = displayRows.length - visualIdx}
+                      {@const isLast = visualIdx === 0}
                       {@const rowId = String(row.uuid || row.id)}
                       {@const totalCartones = calcTotalCartones(row)}
-                      {@const isLast = idx === rows.length - 1}
                       {@const isEditingRow = cierreEdit.rowId === rowId}
                       {@const isEditingFin = isEditingRow && cierreEdit.activeField === 'fin'}
                       {@const displayCI = isEditingRow ? cierreEdit.cierre_inicio : (row.cierre_inicio !== null && row.cierre_inicio !== undefined ? String(row.cierre_inicio) : '')}
@@ -1162,7 +1168,7 @@
                           title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
                         >
                           <div class="num-time-stack">
-                            <span class="row-num-val">{idx + 1}</span>
+                            <span class="row-num-val">{rowNumber}</span>
                             {#if rowTime}
                               <span class="row-time-tiny">{rowTime}</span>
                             {/if}
