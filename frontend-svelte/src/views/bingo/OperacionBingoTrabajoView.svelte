@@ -348,6 +348,15 @@
     return match?.color || '';
   }
 
+  function isRowValorInicioEditable(row, valoresList = allValoresCartones) {
+    if (!row?.valor_carton_uuid) return false;
+    if (row.valor_inicio_editable !== undefined && row.valor_inicio_editable !== null) {
+      return Boolean(row.valor_inicio_editable);
+    }
+    const match = valoresList.find((v) => String(v.uuid || v.id) === String(row.valor_carton_uuid));
+    return Boolean(match?.inicio_editable);
+  }
+
   function formatValorOptionLabel(v) {
     if (!v) return '—';
     return String(v.nombre || '—');
@@ -597,7 +606,7 @@
       }
     }
 
-    const isValorInicioEditable = Boolean(matchedValor?.inicio_editable);
+    const isValorInicioEditable = Boolean(row.valor_inicio_editable ?? matchedValor?.inicio_editable);
     const canEditInicio = !prevSameValorInfo || isValorInicioEditable;
 
     const matchedRango = row.rango_bingo_uuid
@@ -1388,8 +1397,9 @@
                       {@const rowValorColor = getRowValorColor(row)}
                       {@const isLastOfValor = lastRowIdsByValor.has(rowId)}
                       {@const isGlobalLast = isLast}
+                      {@const isRowInicioEditable = isRowValorInicioEditable(row, allValoresCartones)}
                       {@const canClickGlobalDelete = isGlobalLast && canDelete}
-                      {@const canClickQuickEdit = isLastOfValor && !isGlobalLast && canEdit}
+                      {@const canClickQuickEdit = !isGlobalLast && canEdit && (isLastOfValor || isRowInicioEditable)}
                       <tr class="datos-row" class:row-editing={editingRowUuid === rowId}>
                         <td
                           class="td-center td-index"
@@ -2603,7 +2613,7 @@
   }
 
   .td-index.td-index-last-valor {
-    box-shadow: inset 0 0 0 2.5px #000000;
+    box-shadow: inset 0 0 0 1.25px rgba(15, 23, 42, 0.55);
   }
 
   .td-index.td-index-clickable {

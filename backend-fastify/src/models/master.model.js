@@ -9769,6 +9769,7 @@ export async function getSubeYBajaLibroBingoModel(libroBingoId) {
       vc.valor_real,
       vc.valor_alka,
       COALESCE(vc.color, '#3b82f6') AS valor_carton_color,
+      COALESCE(vc.inicio_editable, false) AS valor_inicio_editable,
       sb.inicio,
       sb.fin,
       sb.cierre_inicio,
@@ -9914,26 +9915,40 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
     }
     const current = curRows[0];
 
-    // Solo el último registro activo de cada valor de cartón en este libro puede ser modificado
-    const latestForValorRows = current.valor_carton_uuid
-      ? await sql`
-          SELECT uuid FROM sube_y_baja_libro_bingo
-          WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
-            AND valor_carton_uuid = ${current.valor_carton_uuid}::uuid
-            AND COALESCE(is_deleted, false) = false
-          ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
-          LIMIT 1
-        `
-      : await sql`
-          SELECT uuid FROM sube_y_baja_libro_bingo
-          WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
-            AND valor_carton_uuid IS NULL
-            AND COALESCE(is_deleted, false) = false
-          ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
-          LIMIT 1
-        `;
-    if (latestForValorRows.length > 0 && String(latestForValorRows[0].uuid) !== targetUuid) {
-      throw new Error('Solo se puede modificar el último registro de cada valor de cartón');
+    // Verificar si el valor de cartón de este registro tiene inicio_editable activo
+    let isValorInicioEditable = false;
+    if (current.valor_carton_uuid) {
+      const vEditRows = await sql`
+        SELECT COALESCE(inicio_editable, false) AS inicio_editable
+        FROM valores_cartones
+        WHERE uuid = ${current.valor_carton_uuid}::uuid
+        LIMIT 1
+      `;
+      isValorInicioEditable = Boolean(vEditRows[0]?.inicio_editable);
+    }
+
+    // Si NO es inicio_editable, solo el último registro activo de cada valor de cartón en este libro puede ser modificado
+    if (!isValorInicioEditable) {
+      const latestForValorRows = current.valor_carton_uuid
+        ? await sql`
+            SELECT uuid FROM sube_y_baja_libro_bingo
+            WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
+              AND valor_carton_uuid = ${current.valor_carton_uuid}::uuid
+              AND COALESCE(is_deleted, false) = false
+            ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
+            LIMIT 1
+          `
+        : await sql`
+            SELECT uuid FROM sube_y_baja_libro_bingo
+            WHERE libro_bingo_uuid = ${current.libro_bingo_uuid}::uuid
+              AND valor_carton_uuid IS NULL
+              AND COALESCE(is_deleted, false) = false
+            ORDER BY COALESCE(orden, 0) DESC, created_at DESC, uuid DESC
+            LIMIT 1
+          `;
+      if (latestForValorRows.length > 0 && String(latestForValorRows[0].uuid) !== targetUuid) {
+        throw new Error('Solo se puede modificar el último registro de cada valor de cartón');
+      }
     }
 
     const nextInicio = (data.inicio !== undefined && data.inicio !== null && String(data.inicio).trim() !== '')
@@ -10013,18 +10028,20 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
       updated.rango_nombre = null;
     }
     if (updated && updated.valor_carton_uuid) {
-      const vRows = await sql`SELECT nombre, valor_real, valor_alka, COALESCE(color, '#3b82f6') AS color FROM valores_cartones WHERE uuid = ${updated.valor_carton_uuid}::uuid LIMIT 1`;
+      const vRows = await sql`SELECT nombre, valor_real, valor_alka, COALESCE(color, '#3b82f6') AS color, COALESCE(inicio_editable, false) AS inicio_editable FROM valores_cartones WHERE uuid = ${updated.valor_carton_uuid}::uuid LIMIT 1`;
       if (vRows[0]) {
         updated.valor_carton_nombre = vRows[0].nombre;
         updated.valor_real = vRows[0].valor_real;
         updated.valor_alka = vRows[0].valor_alka;
         updated.valor_carton_color = vRows[0].color;
+        updated.valor_inicio_editable = Boolean(vRows[0].inicio_editable);
       }
     } else if (updated) {
       updated.valor_carton_nombre = null;
       updated.valor_real = null;
       updated.valor_alka = null;
       updated.valor_carton_color = null;
+      updated.valor_inicio_editable = false;
     }
     return updated;
   }
