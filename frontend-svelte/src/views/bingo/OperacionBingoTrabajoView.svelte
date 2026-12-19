@@ -1327,7 +1327,7 @@
                 class="btn-primary-save"
                 disabled={savingForm || isFormRangeInvalid || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
               >
-                {savingForm ? 'Guardando...' : editingRowUuid ? 'Actualizar' : 'Guardar Registro'}
+                {savingForm ? 'Guardando...' : editingRowUuid ? 'Actualizar' : `Guardar Registro #${rows.length + 1}`}
               </button>
               {#if editingRowUuid}
                 <button type="button" class="btn-secondary-cancel" on:click={cancelEditRow}>
@@ -1338,7 +1338,7 @@
           </form>
         </div>
 
-        <!-- Columna Derecha: Leyenda de colores + Tabla Sube y Baja -->
+        <!-- Columna Derecha: Leyenda de colores + Totales + Tabla Sube y Baja -->
         <div class="right-column">
           {#if leyendaValores.length > 0}
             <div class="cierre-help-strip">
@@ -1349,6 +1349,42 @@
                     <span>{item.nombre}</span>
                   </span>
                 {/each}
+              </div>
+            </div>
+          {/if}
+
+          {#if rows.length > 0}
+            <div class="totals-top-strip">
+              <div class="totals-top-item totals-top-partidas">
+                <span class="totals-top-label">Partidas</span>
+                <span class="totals-top-val">{rows.length}</span>
+              </div>
+              <div class="totals-top-item">
+                <span class="totals-top-label">Inicios y Finales</span>
+                <div class="totals-top-val-row">
+                  <span class="totals-top-val td-accent-blue">{formatInt(totals.totalCartones)}</span>
+                  {#if totals.totalCartones > 0}
+                    <span class="series-sub">{formatSeriesLabel(totals.totalCartones)}</span>
+                  {/if}
+                </div>
+              </div>
+              <div class="totals-top-item">
+                <span class="totals-top-label">Cierre</span>
+                <div class="totals-top-val-row">
+                  <span class="totals-top-val td-accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
+                  {#if totals.totalCartonesCierre > 0}
+                    <span class="series-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
+                  {/if}
+                </div>
+              </div>
+              <div class="totals-top-item totals-top-final">
+                <span class="totals-top-label">Totales</span>
+                <div class="totals-top-val-row">
+                  <span class="totals-top-val td-accent-green">{formatInt(totals.totalPartidas)}</span>
+                  {#if totals.totalPartidas > 0}
+                    <span class="series-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
+                  {/if}
+                </div>
               </div>
             </div>
           {/if}
@@ -1564,43 +1600,6 @@
                     {/each}
                   {/if}
                 </tbody>
-                {#if rows.length > 0}
-                  <tfoot>
-                    <tr class="totals-row">
-                      <td class="td-center td-num">{rows.length}</td>
-                      <td class="td-inicios-group">
-                        <div class="inicios-combined-box">
-                          <span class="totals-label-inline">TOTALES</span>
-                          <div class="cartones-stack inicios-cartones-meta">
-                            <span class="td-num">{formatInt(totals.totalCartones)}</span>
-                            {#if totals.totalCartones > 0}
-                              <span class="series-sub">{formatSeriesLabel(totals.totalCartones)}</span>
-                            {/if}
-                          </div>
-                        </div>
-                      </td>
-                      <td class="td-cierre-group">
-                        <div class="cierre-triple-box">
-                          <div class="cierre-diag-footer-spacer"></div>
-                          <div class="cierre-meta-stack">
-                            <span class="td-num td-accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
-                            {#if totals.totalCartonesCierre > 0}
-                              <span class="series-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
-                            {/if}
-                          </div>
-                        </div>
-                      </td>
-                      <td class="td-right td-num">
-                        <div class="cartones-stack cartones-stack-right">
-                          <span>{formatInt(totals.totalPartidas)}</span>
-                          {#if totals.totalPartidas > 0}
-                            <span class="series-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
-                          {/if}
-                        </div>
-                      </td>
-                    </tr>
-                  </tfoot>
-                {/if}
               </table>
             </div>
           </div>
@@ -2528,6 +2527,87 @@
     flex-shrink: 0;
   }
 
+  .totals-top-strip {
+    display: grid;
+    grid-template-columns: auto repeat(3, minmax(0, 1fr));
+    align-items: center;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 8px 14px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+    gap: 12px;
+  }
+
+  .totals-top-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: 12px;
+    border-left: 1px solid #e2e8f0;
+    min-width: 0;
+  }
+
+  .totals-top-item.totals-top-partidas {
+    padding-left: 0;
+    padding-right: 4px;
+    border-left: none;
+    align-items: center;
+    min-width: 64px;
+  }
+
+  .totals-top-item.totals-top-final {
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .totals-top-label {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #64748b;
+    white-space: nowrap;
+  }
+
+  .totals-top-val-row {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    line-height: 1.15;
+  }
+
+  .totals-top-item.totals-top-final .totals-top-val-row {
+    align-items: flex-end;
+  }
+
+  .totals-top-val {
+    font-size: 14px;
+    font-weight: 800;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 720px) {
+    .totals-top-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .totals-top-item,
+    .totals-top-item.totals-top-partidas,
+    .totals-top-item.totals-top-final {
+      border-left: none;
+      padding-left: 0;
+      align-items: flex-start;
+      text-align: left;
+    }
+
+    .totals-top-item.totals-top-final .totals-top-val-row {
+      align-items: flex-start;
+    }
+  }
+
   .card-table-datos {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -3085,23 +3165,6 @@
     white-space: nowrap;
   }
 
-  .totals-label-inline {
-    width: 118px;
-    min-width: 118px;
-    max-width: 118px;
-    flex: 0 0 118px;
-    min-height: 36px;
-    padding-left: 10px;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    border-right: 1px solid #e2e8f0;
-    font-size: 12px;
-    font-weight: 800;
-    color: #0f172a;
-    letter-spacing: 0.3px;
-  }
-
   .diag-svg {
     position: absolute;
     inset: 0;
@@ -3260,16 +3323,6 @@
     font-size: 11px;
     font-weight: 600;
     color: #94a3b8;
-  }
-
-  .cierre-diag-footer-spacer {
-    width: 118px;
-    min-width: 118px;
-    max-width: 118px;
-    flex: 0 0 118px;
-    min-height: 36px;
-    box-sizing: border-box;
-    border-right: 1px solid #e2e8f0;
   }
 
   .cierre-meta-stack {
