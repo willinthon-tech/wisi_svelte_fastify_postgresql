@@ -4,16 +4,20 @@
   import { currentRoutePermissionsStore } from '../../controllers/master.store.js';
   import { subscribeToLibroUpdates, isWsConnectedStore } from '../../controllers/websocket.store.js';
   import { triggerToast } from '../../controllers/ui.store.js';
-  import { toBackendUrl } from '../../config/api.config.js';
+  import { getPublicWebUrl, toBackendUrl } from '../../config/api.config.js';
 
   export let libroBingoId = null;
+  export let isPublic = false;
 
   const SUBVISTAS = [
     { id: 'sube-y-baja', label: 'Sube y Baja', category: 'BINGO', categoryKey: 'libro' },
     { id: 'resumen', label: 'Resumen', category: 'LIBRO', categoryKey: 'mesas' }
   ];
 
-  let activeSubvista = 'sube-y-baja';
+  let activeSubvista = isPublic ? 'resumen' : 'sube-y-baja';
+  $: if (isPublic && activeSubvista !== 'resumen') {
+    activeSubvista = 'resumen';
+  }
 
   let libro = null;
   let isLoadingLibro = true;
@@ -276,7 +280,7 @@
   }
 
   function syncValorToRoute(valUuid) {
-    if (!libroBingoId || !valUuid) return;
+    if (isPublic || !libroBingoId || !valUuid) return;
     const targetPath = activeSubvista === 'resumen'
       ? `bingo/operacion/${libroBingoId}/${valUuid}/resumen`
       : `bingo/operacion/${libroBingoId}/${valUuid}`;
@@ -974,10 +978,55 @@
   $: cuadreCartones = cuadreGeneral.items;
   $: cuadreTotals = cuadreGeneral.totals;
 
+  async function handleCompartirReporte() {
+    const id = libro?.uuid || libro?.id || libroBingoId;
+    if (!id) return;
+    const shareUrl = getPublicWebUrl(`/#/bingo/reporte/${id}`);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const input = document.createElement('input');
+        input.value = shareUrl;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      triggerToast(`Enlace copiado al portapapeles: /#/bingo/reporte/${id}`, 'success');
+    } catch {
+      window.prompt('Copia el enlace del reporte:', shareUrl);
+    }
+  }
+
+  function handleImprimirReporte() {
+    window.print();
+  }
+
+  let lastLoadedPublicId = '';
+  $: if (isPublic && libroBingoId && String(libroBingoId) !== String(lastLoadedPublicId)) {
+    lastLoadedPublicId = String(libroBingoId);
+    activeSubvista = 'resumen';
+    loadLibroBingo(libroBingoId);
+  }
+
   function parseRoute(routeStr) {
     if (!routeStr) return;
     const clean = String(routeStr).replace(/^#\/?/, '').replace(/^\//, '').split('?')[0].trim();
     const parts = clean.split('/').filter(Boolean);
+
+    if (isPublic) {
+      const pubMatch = clean.match(/(?:bingo\/reporte|reportes\/bingo(?:\/libro)?)\/([a-zA-Z0-9_-]+)/i);
+      const parsedPubId = pubMatch ? pubMatch[1] : null;
+      activeSubvista = 'resumen';
+      if (parsedPubId && String(parsedPubId) !== String(lastLoadedPublicId)) {
+        libroBingoId = parsedPubId;
+        lastLoadedPublicId = String(parsedPubId);
+        loadLibroBingo(parsedPubId);
+      }
+      return;
+    }
+
     if (parts[0] === 'bingo' && parts[1] === 'operacion' && parts[2]) {
       const parsedId = parts[2];
       const p3 = parts[3] || '';
@@ -1016,7 +1065,7 @@
       unsubWs();
       unsubWs = null;
     }
-    if (!id) return;
+    if (!id || isPublic) return;
     unsubWs = subscribeToLibroUpdates(id, ['sube_y_baja_bingo'], () => {
       loadSubeYBajaRows(id, false);
     });
@@ -1024,7 +1073,13 @@
 
   onMount(() => {
     unsubRoute = currentRouteStore.subscribe((r) => parseRoute(r));
-    if (libroBingoId && !libro) {
+    if (isPublic) {
+      activeSubvista = 'resumen';
+      if (libroBingoId && String(libroBingoId) !== String(lastLoadedPublicId)) {
+        lastLoadedPublicId = String(libroBingoId);
+        loadLibroBingo(libroBingoId);
+      }
+    } else if (libroBingoId && !libro) {
       loadLibroBingo(libroBingoId);
       setupWs(libroBingoId);
     }
@@ -1038,7 +1093,7 @@
 
 <svelte:window on:keydown={handleQuickEditWindowKeydown} />
 
-<div class="bingo-trabajo-container">
+<div class="bingo-trabajo-container" class:is-public-report={isPublic}>
   <!-- Top Header Bar -->
   <div class="top-nav-bar">
     <div class="nav-left">
@@ -1056,46 +1111,98 @@
           {#if libro?.uuid}
             <span class="badge-id">#{String(libro.uuid).slice(0, 8)}</span>
           {/if}
-          {#if $isWsConnectedStore}
-            <span class="badge-live-ws" title="Sincronización en tiempo real activa">Socket ON</span>
+          {#if !isPublic && $isWsConnectedStore}
+            <span class="badge-live-ws no-print" title="Sincronización en tiempo real activa">Socket ON</span>
           {/if}
         </div>
         <p class="subtitle">
-          Operación Bingo • {SUBVISTAS.find((s) => s.id === activeSubvista)?.label || 'Sube y Baja'}
+          Operación Bingo • {isPublic ? 'Resumen' : (SUBVISTAS.find((s) => s.id === activeSubvista)?.label || 'Sube y Baja')}
         </p>
       </div>
     </div>
 
-    <div class="nav-right">
-      <button
-        type="button"
-        class="btn-back"
-        on:click={() => navigateToRoute('bingo/operacion')}
-      >
-        <span class="icon">‹</span>
-        <span>Volver a Operacion</span>
-      </button>
+    <div class="nav-right no-print">
+      {#if isPublic}
+        <button
+          type="button"
+          class="btn-resumen-action btn-resumen-print"
+          on:click={handleImprimirReporte}
+          title="Imprimir reporte"
+        >
+          <svg class="btn-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 6 2 18 2 18 9"></polyline>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+            <rect x="6" y="14" width="12" height="8"></rect>
+          </svg>
+          <span>Imprimir</span>
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn-back"
+          on:click={() => navigateToRoute('bingo/operacion')}
+        >
+          <span class="icon">‹</span>
+          <span>Volver a Operacion</span>
+        </button>
+      {/if}
     </div>
   </div>
 
   <!-- Subviews Tab Bar (estilo ConfiguracionBingo / LibroTrabajo) -->
-  <div class="subvistas-tabs-wrapper">
-    <div class="subvistas-tabs" role="tablist" aria-label="Secciones del libro de Bingo">
-      {#each SUBVISTAS as sub (sub.id)}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubvista === sub.id}
-          class="subvista-tab-btn"
-          class:active={activeSubvista === sub.id}
-          on:click={() => (activeSubvista = sub.id)}
-        >
-          <span class="tab-label">{sub.label}</span>
-          <span class="tab-category-badge cat-{sub.categoryKey}">{sub.category}</span>
-        </button>
-      {/each}
+  {#if !isPublic}
+    <div class="subvistas-tabs-wrapper no-print">
+      <div class="subvistas-tabs" role="tablist" aria-label="Secciones del libro de Bingo">
+        {#each SUBVISTAS as sub (sub.id)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubvista === sub.id}
+            class="subvista-tab-btn"
+            class:active={activeSubvista === sub.id}
+            on:click={() => (activeSubvista = sub.id)}
+          >
+            <span class="tab-label">{sub.label}</span>
+            <span class="tab-category-badge cat-{sub.categoryKey}">{sub.category}</span>
+          </button>
+        {/each}
+      </div>
+
+      {#if activeSubvista === 'resumen' && libro}
+        <div class="resumen-bar-actions">
+          <button
+            type="button"
+            class="btn-resumen-action btn-resumen-share"
+            on:click={handleCompartirReporte}
+            title="Copiar enlace público del reporte"
+          >
+            <svg class="btn-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+            </svg>
+            <span>Compartir</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn-resumen-action btn-resumen-print"
+            on:click={handleImprimirReporte}
+            title="Imprimir reporte de Resumen y Sube y Baja"
+          >
+            <svg class="btn-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+            <span>Imprimir</span>
+          </button>
+        </div>
+      {/if}
     </div>
-  </div>
+  {/if}
 
   <!-- Main Workspace -->
   {#if isLoadingLibro}
@@ -1638,7 +1745,7 @@
 
         <!-- Tabla de Sube y Baja en orden cronológico (#1 arriba → última partida abajo) -->
         {#if rows.length > 0}
-          <div class="card-table-datos">
+          <div class="card-table-datos card-resumen-syb">
             <div class="cuadre-header-bar">
               <div class="cuadre-header-left">
                 <h3 class="cuadre-title">SUBE Y BAJA</h3>
@@ -1646,7 +1753,7 @@
               <span class="cuadre-right-label">{rows.length} {rows.length === 1 ? 'PARTIDA' : 'PARTIDAS'}</span>
             </div>
             <div class="table-wrapper">
-              <table class="datos-table">
+              <table class="datos-table resumen-syb-table">
                 <thead>
                   <tr>
                     <th class="th-center th-num">N°</th>
@@ -2049,12 +2156,69 @@
 
   /* Subviews Tab Bar */
   .subvistas-tabs-wrapper {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 12px;
-    padding: 6px;
+    padding: 6px 10px 6px 6px;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
     overflow-x: auto;
+  }
+
+  .resumen-bar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .btn-resumen-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 15px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+
+  .btn-action-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+
+  .btn-resumen-share {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1d4ed8;
+  }
+
+  .btn-resumen-share:hover {
+    background: #dbeafe;
+    border-color: #93c5fd;
+  }
+
+  .btn-resumen-print {
+    background: #0f172a;
+    border: 1px solid #0f172a;
+    color: #ffffff;
+  }
+
+  .btn-resumen-print:hover {
+    background: #1e293b;
+  }
+
+  .bingo-trabajo-container.is-public-report {
+    max-width: 1180px;
+    margin: 0 auto;
   }
 
   .subvistas-tabs {
@@ -3449,5 +3613,201 @@
     color: #ffffff;
     font-weight: 700;
     cursor: pointer;
+  }
+
+  @page {
+    size: letter portrait;
+    margin: 10mm;
+  }
+
+  @media print {
+    :global(html),
+    :global(body) {
+      background: #ffffff !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+    }
+
+    :global(#app),
+    :global(.standalone-public-report),
+    :global(.app-layout),
+    :global(.main-wrapper),
+    :global(.content-body) {
+      display: block !important;
+      position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      overflow: visible !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      box-shadow: none !important;
+      border: none !important;
+      transform: none !important;
+    }
+
+    :global(.sidebar),
+    :global(.sidebar-container),
+    :global(.sidebar-backdrop),
+    :global(.top-navbar),
+    :global(.navbar),
+    :global(.page-header),
+    :global(.offline-banner),
+    :global(footer),
+    .no-print,
+    .qe-modal-backdrop {
+      display: none !important;
+      visibility: hidden !important;
+    }
+
+    .bingo-trabajo-container,
+    .bingo-trabajo-container.is-public-report {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      animation: none !important;
+    }
+
+    .bingo-trabajo-container,
+    .bingo-trabajo-container * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    .top-nav-bar {
+      display: flex !important;
+      padding: 10px 16px !important;
+      margin-bottom: 12px !important;
+      border-radius: 10px !important;
+      border: 1px solid #cbd5e1 !important;
+      box-shadow: none !important;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+      break-after: avoid !important;
+      page-break-after: avoid !important;
+    }
+
+    .main-title {
+      font-size: 17px !important;
+    }
+
+    .subtitle {
+      font-size: 11px !important;
+    }
+
+    .resumen-wrapper {
+      display: block !important;
+    }
+
+    .card-table-datos {
+      overflow: visible !important;
+      box-shadow: none !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 8px !important;
+      margin-bottom: 14px !important;
+    }
+
+    .card-table-total {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+
+    .card-resumen-syb {
+      break-inside: auto !important;
+      page-break-inside: auto !important;
+    }
+
+    .cuadre-header-bar {
+      padding: 8px 12px !important;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+      break-after: avoid !important;
+      page-break-after: avoid !important;
+    }
+
+    .table-wrapper {
+      overflow: visible !important;
+      width: 100% !important;
+    }
+
+    .datos-table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+    }
+
+    .datos-table thead {
+      display: table-header-group !important;
+    }
+
+    .datos-table tfoot {
+      display: table-row-group !important;
+    }
+
+    .datos-table tr {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+
+    /* Compactar Cuadre de Cartones (9 columnas) para encajar limpio en hoja vertical */
+    .cuadre-table th {
+      padding: 7px 5px !important;
+      font-size: 10px !important;
+    }
+
+    .cuadre-table td {
+      padding: 6px 5px !important;
+      font-size: 10.5px !important;
+    }
+
+    .cuadre-table .series-sub {
+      font-size: 9.5px !important;
+    }
+
+    /* Compactar Sube y Baja para paginar sin cortar filas ni diagonales */
+    .resumen-syb-table th {
+      padding: 8px 8px !important;
+      font-size: 10.5px !important;
+    }
+
+    .resumen-syb-table .td-index {
+      width: 50px !important;
+      min-width: 50px !important;
+      max-width: 50px !important;
+      padding: 4px 2px !important;
+    }
+
+    .resumen-syb-table .diag-cell {
+      height: 38px !important;
+    }
+
+    .resumen-syb-table .diag-cell.diag-box-inline {
+      width: 104px !important;
+      min-width: 104px !important;
+      max-width: 104px !important;
+      flex: 0 0 104px !important;
+    }
+
+    .resumen-syb-table .diag-top-left,
+    .resumen-syb-table .diag-bottom-right {
+      font-size: 11px !important;
+    }
+
+    .resumen-syb-table .td-num,
+    .resumen-syb-table .cierre-total-badge {
+      font-size: 11.5px !important;
+    }
+
+    .resumen-syb-table .series-sub {
+      font-size: 10px !important;
+    }
   }
 </style>

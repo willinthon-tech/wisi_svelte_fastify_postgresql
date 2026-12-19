@@ -8,7 +8,9 @@ export function isPublicRoute(route) {
          clean.startsWith('reportes/rrhh/corte/') || 
          clean.startsWith('reportes/cecom/libro/') || 
          clean.startsWith('reportes/cecom/ibro/') ||
-         clean.startsWith('reportes/maquinas');
+         clean.startsWith('reportes/maquinas') ||
+         clean.startsWith('bingo/reporte/') ||
+         clean.startsWith('reportes/bingo/');
 }
 
 /**
@@ -95,7 +97,9 @@ export function initRouter() {
           pathname.startsWith('reportes/rrhh/corte/') || 
           pathname.startsWith('reportes/cecom/libro/') || 
           pathname.startsWith('reportes/cecom/ibro/') ||
-          pathname.startsWith('reportes/maquinas')) {
+          pathname.startsWith('reportes/maquinas') ||
+          pathname.startsWith('bingo/reporte/') ||
+          pathname.startsWith('reportes/bingo/')) {
         route = pathname + search;
       }
     }

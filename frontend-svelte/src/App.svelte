@@ -867,6 +867,12 @@
     return match ? match[1] : null;
   }
 
+  function getPublicBingoReporteId(route) {
+    const clean = route ? String(route).replace(/^#\/?/, '').replace(/^\//, '').split('?')[0].trim() : '';
+    const match = clean.match(/(?:bingo\/reporte|reportes\/bingo(?:\/libro)?)\/([a-zA-Z0-9_-]+)/i);
+    return match ? match[1] : null;
+  }
+
   function getPublicMaquinaReporteId(route) {
     const raw = route ? String(route).replace(/^#\/?/, '').replace(/^\//, '').trim() : '';
     const clean = raw.split('?')[0];
@@ -899,6 +905,8 @@
   $: publicLibroId = getPublicLibroId(cleanPublicRoute);
   $: isMaquinasPublicRoute = cleanPublicRoute.startsWith('reportes/maquinas');
   $: publicMaquinaReporteId = getPublicMaquinaReporteId(cleanPublicRoute);
+  $: isBingoPublicRoute = cleanPublicRoute.startsWith('bingo/reporte/') || cleanPublicRoute.startsWith('reportes/bingo/');
+  $: publicBingoLibroId = getPublicBingoReporteId(cleanPublicRoute);
 
   $: isStandaloneScoreboard = (() => {
     const raw = String($currentRouteStore || '').replace(/^#\/?/, '').replace(/^\//, '').split('?')[0];
@@ -944,6 +952,11 @@
     <!-- Standalone Public Maquinas Report View -->
     <div class="standalone-public-report">
       <MaquinasReporteView isPublic={true} reporteUuid={publicMaquinaReporteId} />
+    </div>
+  {:else if isBingoPublicRoute}
+    <!-- Standalone Public Bingo Report View (No Sidebar, No Navbar, No Login Required) -->
+    <div class="standalone-public-report">
+      <OperacionBingoTrabajoView isPublic={true} libroBingoId={publicBingoLibroId} />
     </div>
   {/if}
 {:else if $isAuthenticatedStore}
