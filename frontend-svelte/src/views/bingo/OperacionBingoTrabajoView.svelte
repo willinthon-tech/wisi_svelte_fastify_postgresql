@@ -1095,7 +1095,7 @@
 
 <div class="bingo-trabajo-container" class:is-public-report={isPublic}>
   <!-- Top Header Bar -->
-  <div class="top-nav-bar">
+  <div class="bingo-report-header">
     <div class="nav-left">
       <div class="header-titles">
         <div class="title-row">
@@ -2057,7 +2057,7 @@
   }
 
   /* Top Navigation Bar (estilo LibroTrabajoView) */
-  .top-nav-bar {
+  .bingo-report-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -3683,12 +3683,17 @@
       print-color-adjust: exact !important;
     }
 
-    .top-nav-bar {
+    .bingo-report-header {
       display: flex !important;
+      visibility: visible !important;
+      height: auto !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
       padding: 10px 16px !important;
       margin-bottom: 12px !important;
       border-radius: 10px !important;
       border: 1px solid #cbd5e1 !important;
+      background: #ffffff !important;
       box-shadow: none !important;
       break-inside: avoid !important;
       page-break-inside: avoid !important;
