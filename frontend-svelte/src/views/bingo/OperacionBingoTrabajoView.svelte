@@ -974,56 +974,6 @@
   $: cuadreCartones = cuadreGeneral.items;
   $: cuadreTotals = cuadreGeneral.totals;
 
-  $: cuadreTablas = (() => {
-    void allValoresCartones;
-    void rangosSala;
-    if (!Array.isArray(rows) || rows.length === 0) return [];
-
-    const groups = new Map();
-    for (const r of rows) {
-      const rawRid = String(r.rango_bingo_uuid || '').trim();
-      const key = rawRid || '__sin_rango__';
-      if (!groups.has(key)) {
-        const matchedRango = rawRid
-          ? rangosSala.find((rg) => String(rg.uuid || rg.id) === rawRid)
-          : null;
-        groups.set(key, {
-          key,
-          nombre: r.rango_nombre || matchedRango?.nombre || 'Sin Rango',
-          rows: []
-        });
-      }
-      groups.get(key).rows.push(r);
-    }
-
-    const tables = [];
-    // Si hay más de 1 rango con movimientos, mostrar primero una tabla por cada rango
-    if (groups.size > 1) {
-      for (const grp of groups.values()) {
-        const cuadre = buildCuadreFromRows(grp.rows);
-        tables.push({
-          key: grp.key,
-          title: grp.nombre,
-          isTotal: false,
-          items: cuadre.items,
-          totals: cuadre.totals
-        });
-      }
-    }
-
-    // Tabla final: Total general (o única tabla cuando solo hay 1 rango)
-    tables.push({
-      key: '__total_general__',
-      title: 'TOTAL GENERAL',
-      isTotal: true,
-      showMultiBadge: groups.size > 1,
-      items: cuadreCartones,
-      totals: cuadreTotals
-    });
-
-    return tables;
-  })();
-
   function parseRoute(routeStr) {
     if (!routeStr) return;
     const clean = String(routeStr).replace(/^#\/?/, '').replace(/^\//, '').split('?')[0].trim();
@@ -1608,133 +1558,180 @@
     {:else if activeSubvista === 'resumen'}
       <!-- Pestaña Resumen -->
       <div class="resumen-wrapper">
-        <div class="metrics-cards-grid">
-          <div class="metric-card">
-            <span class="mc-title">Total Cartones</span>
-            <span class="mc-value accent-blue">{formatInt(totals.totalPartidas)}</span>
-            {#if totals.totalPartidas > 0}
-              <span class="mc-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
-            {/if}
-          </div>
-          <div class="metric-card">
-            <span class="mc-title">Total Partidas</span>
-            <span class="mc-value accent-green">{formatInt(rows.length)}</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-title">Total Alt + K</span>
-            <span class="mc-value accent-indigo">{formatMoney(cuadreTotals.totalAltK)}</span>
-          </div>
-          <div class="metric-card">
-            <span class="mc-title">Total Real</span>
-            <span class="mc-value accent-green">{formatMoney(cuadreTotals.totalReal)}</span>
-          </div>
-        </div>
-
-        {#if cuadreTablas.length === 0}
-          <div class="card-table-datos">
-            <div class="cuadre-header-bar">
-              <div class="cuadre-header-left">
-                <h3 class="cuadre-title">TOTAL GENERAL</h3>
-              </div>
-              <span class="cuadre-right-label">CUADRE DE CARTONES</span>
+        <!-- Tabla única TOTAL GENERAL / CUADRE DE CARTONES -->
+        <div class="card-table-datos card-table-total">
+          <div class="cuadre-header-bar cuadre-header-total">
+            <div class="cuadre-header-left">
+              <h3 class="cuadre-title">TOTAL GENERAL</h3>
             </div>
-            <div class="table-wrapper">
-              <table class="datos-table cuadre-table">
-                <thead>
-                  <tr>
-                    <th class="th-left">Descripción</th>
-                    <th class="th-right">Valor Real</th>
-                    <th class="th-right">Valor Alt + K</th>
-                    <th class="th-center">Inicio</th>
-                    <th class="th-center">Final</th>
-                    <th class="th-right">Total Cartones</th>
-                    <th class="th-center">Total Partidas</th>
-                    <th class="th-right">Total Alt + K</th>
-                    <th class="th-right">Total Real</th>
-                  </tr>
-                </thead>
+            <span class="cuadre-right-label">CUADRE DE CARTONES</span>
+          </div>
+          <div class="table-wrapper">
+            <table class="datos-table cuadre-table">
+              <thead>
+                <tr>
+                  <th class="th-left">Descripción</th>
+                  <th class="th-right">Valor Real</th>
+                  <th class="th-right">Valor Alt + K</th>
+                  <th class="th-center">Inicio</th>
+                  <th class="th-center">Final</th>
+                  <th class="th-right">Total Cartones</th>
+                  <th class="th-center">Total Partidas</th>
+                  <th class="th-right">Total Alt + K</th>
+                  <th class="th-right">Total Real</th>
+                </tr>
+              </thead>
+              {#if cuadreCartones.length === 0}
                 <tbody>
                   <tr>
                     <td colspan="9" class="td-empty">Aún no hay movimientos registrados en Sube y Baja.</td>
                   </tr>
                 </tbody>
-              </table>
-            </div>
-          </div>
-        {:else}
-          {#each cuadreTablas as tabla (tabla.key)}
-            <div class="card-table-datos" class:card-table-total={tabla.isTotal}>
-              <div class="cuadre-header-bar" class:cuadre-header-total={tabla.isTotal}>
-                <div class="cuadre-header-left">
-                  <h3 class="cuadre-title">{tabla.title}</h3>
-                  {#if tabla.showMultiBadge}
-                    <span class="cuadre-total-pill">Suma de todos los rangos</span>
-                  {/if}
-                </div>
-                <span class="cuadre-right-label">CUADRE DE CARTONES</span>
-              </div>
-              <div class="table-wrapper">
-                <table class="datos-table cuadre-table">
-                  <thead>
-                    <tr>
-                      <th class="th-left">Descripción</th>
-                      <th class="th-right">Valor Real</th>
-                      <th class="th-right">Valor Alt + K</th>
-                      <th class="th-center">Inicio</th>
-                      <th class="th-center">Final</th>
-                      <th class="th-right">Total Cartones</th>
-                      <th class="th-center">Total Partidas</th>
-                      <th class="th-right">Total Alt + K</th>
-                      <th class="th-right">Total Real</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {#each tabla.items as item, idx (item.key)}
-                      <tr class="datos-row" class:cuadre-row-alt={idx % 2 === 1}>
-                        <td class="td-left td-bold">
-                          <span class="cuadre-desc-cell">
-                            <span class="cuadre-color-dot" style="background-color: {item.color};"></span>
-                            <span>{item.nombre}</span>
-                          </span>
-                        </td>
-                        <td class="td-right td-num">{formatMoney(item.valorReal)}</td>
-                        <td class="td-right td-num td-muted-num">{formatMoney(item.valorAlka)}</td>
-                        <td class="td-center td-num">{item.inicio !== null ? formatInt(item.inicio) : '—'}</td>
-                        <td class="td-center td-num">{item.final !== null ? formatInt(item.final) : '—'}</td>
-                        <td class="td-right td-num">
-                          <div class="cartones-stack cartones-stack-right">
-                            <span class:td-accent-blue={item.totalCartones > 0}>{formatInt(item.totalCartones)}</span>
-                            {#if item.totalCartones > 0}
-                              <span class="series-sub">{formatSeriesLabel(item.totalCartones)}</span>
-                            {/if}
-                          </div>
-                        </td>
-                        <td class="td-center td-num">{formatInt(item.registros)}</td>
-                        <td class="td-right td-num td-accent-indigo">{formatMoney(item.totalAltK)}</td>
-                        <td class="td-right td-num td-accent-green">{formatMoney(item.totalReal)}</td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                  <tfoot>
-                    <tr class="totals-row">
-                      <td colspan="5" class="td-left cuadre-totals-label">TOTALES</td>
+              {:else}
+                <tbody>
+                  {#each cuadreCartones as item, idx (item.key)}
+                    <tr class="datos-row" class:cuadre-row-alt={idx % 2 === 1}>
+                      <td class="td-left td-bold">
+                        <span class="cuadre-desc-cell">
+                          <span class="cuadre-color-dot" style="background-color: {item.color};"></span>
+                          <span>{item.nombre}</span>
+                        </span>
+                      </td>
+                      <td class="td-right td-num">{formatMoney(item.valorReal)}</td>
+                      <td class="td-right td-num td-muted-num">{formatMoney(item.valorAlka)}</td>
+                      <td class="td-center td-num">{item.inicio !== null ? formatInt(item.inicio) : '—'}</td>
+                      <td class="td-center td-num">{item.final !== null ? formatInt(item.final) : '—'}</td>
                       <td class="td-right td-num">
                         <div class="cartones-stack cartones-stack-right">
-                          <span>{formatInt(tabla.totals.totalCartones)}</span>
-                          {#if tabla.totals.totalCartones > 0}
-                            <span class="series-sub">{formatSeriesLabel(tabla.totals.totalCartones)}</span>
+                          <span class:td-accent-blue={item.totalCartones > 0}>{formatInt(item.totalCartones)}</span>
+                          {#if item.totalCartones > 0}
+                            <span class="series-sub">{formatSeriesLabel(item.totalCartones)}</span>
                           {/if}
                         </div>
                       </td>
-                      <td class="td-center td-num">{formatInt(tabla.totals.registros)}</td>
-                      <td class="td-right td-num td-accent-indigo">{formatMoney(tabla.totals.totalAltK)}</td>
-                      <td class="td-right td-num td-accent-green">{formatMoney(tabla.totals.totalReal)}</td>
+                      <td class="td-center td-num">{formatInt(item.registros)}</td>
+                      <td class="td-right td-num td-accent-indigo">{formatMoney(item.totalAltK)}</td>
+                      <td class="td-right td-num td-accent-green">{formatMoney(item.totalReal)}</td>
                     </tr>
-                  </tfoot>
-                </table>
+                  {/each}
+                </tbody>
+                <tfoot>
+                  <tr class="totals-row">
+                    <td colspan="5" class="td-left cuadre-totals-label">TOTALES</td>
+                    <td class="td-right td-num">
+                      <div class="cartones-stack cartones-stack-right">
+                        <span>{formatInt(cuadreTotals.totalCartones)}</span>
+                        {#if cuadreTotals.totalCartones > 0}
+                          <span class="series-sub">{formatSeriesLabel(cuadreTotals.totalCartones)}</span>
+                        {/if}
+                      </div>
+                    </td>
+                    <td class="td-center td-num">{formatInt(cuadreTotals.registros)}</td>
+                    <td class="td-right td-num td-accent-indigo">{formatMoney(cuadreTotals.totalAltK)}</td>
+                    <td class="td-right td-num td-accent-green">{formatMoney(cuadreTotals.totalReal)}</td>
+                  </tr>
+                </tfoot>
+              {/if}
+            </table>
+          </div>
+        </div>
+
+        <!-- Tabla de Sube y Baja en orden cronológico (#1 arriba → última partida abajo) -->
+        {#if rows.length > 0}
+          <div class="card-table-datos">
+            <div class="cuadre-header-bar">
+              <div class="cuadre-header-left">
+                <h3 class="cuadre-title">SUBE Y BAJA</h3>
               </div>
+              <span class="cuadre-right-label">{rows.length} {rows.length === 1 ? 'PARTIDA' : 'PARTIDAS'}</span>
             </div>
-          {/each}
+            <div class="table-wrapper">
+              <table class="datos-table">
+                <thead>
+                  <tr>
+                    <th class="th-center th-num">N°</th>
+                    <th class="th-center th-inicios-group">Inicios y Finales</th>
+                    <th class="th-center th-cierre-group">Cierre</th>
+                    <th class="th-right">Totales</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each rows as row, idx (row.uuid || row.id)}
+                    {@const rowNumber = idx + 1}
+                    {@const totalCartones = calcTotalCartones(row)}
+                    {@const totalCierre = calcTotalCartonesCierre(row)}
+                    {@const totalPartidas = totalCartones + totalCierre}
+                    {@const hasSavedCierre = (row.cierre_inicio !== null && row.cierre_inicio !== undefined) || (row.cierre_fin !== null && row.cierre_fin !== undefined)}
+                    {@const rowTime = formatTimeCaracas(row.created_at)}
+                    {@const rowValorColor = getRowValorColor(row)}
+                    <tr class="datos-row">
+                      <td
+                        class="td-center td-index"
+                        class:td-index-colored={Boolean(rowValorColor)}
+                        style={rowValorColor ? `background-color: ${rowValorColor};` : ''}
+                        title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
+                      >
+                        <div class="num-time-stack">
+                          <span class="row-num-val">{rowNumber}</span>
+                          {#if rowTime}
+                            <span class="row-time-tiny">{rowTime}</span>
+                          {/if}
+                        </div>
+                      </td>
+                      <td class="td-inicios-group">
+                        <div class="inicios-combined-box">
+                          <div class="diag-cell diag-box-inline">
+                            <svg class="diag-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                              <line x1="0" y1="100" x2="100" y2="0" stroke="#cbd5e1" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+                            </svg>
+                            <span class="diag-top-left td-num">{formatInt(row.inicio)}</span>
+                            <span class="diag-bottom-right td-num">{formatInt(row.fin)}</span>
+                          </div>
+                          <div class="cartones-stack inicios-cartones-meta">
+                            <span class="td-num td-accent-blue">{formatInt(totalCartones)}</span>
+                            {#if totalCartones > 0}
+                              <span class="series-sub">{formatSeriesLabel(totalCartones)}</span>
+                            {/if}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="td-cierre-group">
+                        <div class="cierre-triple-box">
+                          <div class="diag-cell diag-box-inline">
+                            <svg class="diag-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                              <line x1="0" y1="100" x2="100" y2="0" stroke="#cbd5e1" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+                            </svg>
+                            {#if hasSavedCierre && row.cierre_inicio !== null && row.cierre_inicio !== undefined}
+                              <span class="diag-top-left td-num">{formatInt(row.cierre_inicio)}</span>
+                            {/if}
+                            {#if hasSavedCierre && row.cierre_fin !== null && row.cierre_fin !== undefined}
+                              <span class="diag-bottom-right td-num">{formatInt(row.cierre_fin)}</span>
+                            {/if}
+                          </div>
+                          <div class="cierre-meta-stack">
+                            <span class="cierre-total-badge" class:has-val={totalCierre > 0}>
+                              {formatInt(totalCierre)}
+                            </span>
+                            {#if totalCierre > 0}
+                              <span class="series-sub">{formatSeriesLabel(totalCierre)}</span>
+                            {/if}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="td-right td-num">
+                        <div class="cartones-stack cartones-stack-right">
+                          <span class="td-accent-green">{formatInt(totalPartidas)}</span>
+                          {#if totalPartidas > 0}
+                            <span class="series-sub">{formatSeriesLabel(totalPartidas)}</span>
+                          {/if}
+                        </div>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          </div>
         {/if}
       </div>
     {/if}
@@ -3214,12 +3211,6 @@
     color: #64748b;
   }
 
-  .mc-sub {
-    font-size: 12px;
-    font-weight: 600;
-    color: #475569;
-  }
-
   .td-empty {
     text-align: center;
     padding: 28px 16px;
@@ -3362,41 +3353,6 @@
     gap: 14px;
   }
 
-  .metrics-cards-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-    gap: 12px;
-  }
-
-  .metric-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 16px;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .mc-title {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: #64748b;
-    text-transform: uppercase;
-  }
-
-  .mc-value {
-    font-size: 22px;
-    font-weight: 800;
-    color: #0f172a;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .mc-value.accent-blue { color: #1d4ed8; }
-  .mc-value.accent-indigo { color: #4338ca; }
-  .mc-value.accent-green { color: #047857; }
-
   .td-accent-indigo { color: #4338ca; }
   .td-muted-num { color: #475569; font-weight: 600; }
 
@@ -3441,16 +3397,6 @@
     color: #475569;
     letter-spacing: 0.5px;
     text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .cuadre-total-pill {
-    font-size: 11px;
-    font-weight: 700;
-    color: #1e40af;
-    background: #dbeafe;
-    padding: 3px 10px;
-    border-radius: 999px;
     white-space: nowrap;
   }
 
