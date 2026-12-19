@@ -61,6 +61,29 @@
   let unsubRoute = null;
   let unsubWs = null;
 
+  function formatTimeCaracas(val) {
+    if (!val) return '';
+    try {
+      const d = new Date(val);
+      if (Number.isNaN(d.getTime())) return '';
+      const parts = {};
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Caracas',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+      for (const p of fmt.formatToParts(d)) {
+        parts[p.type] = p.value;
+      }
+      const hh = parts.hour === '24' ? '00' : (parts.hour || '00');
+      const mm = parts.minute || '00';
+      return `${hh}:${mm}`;
+    } catch {
+      return '';
+    }
+  }
+
   function formatDateDisplay(val) {
     if (!val) return '—';
     const str = String(val).trim();
@@ -138,10 +161,15 @@
     };
   }
 
-  function applySequentialInicioForNew(list) {
+  function applySequentialInicioForNew(list, targetValorUuid = formValorUuid) {
     if (editingRowUuid) return;
-    if (Array.isArray(list) && list.length > 0) {
-      const lastRow = list[list.length - 1];
+    const targetVal = String(targetValorUuid || '').trim();
+    const matchingRows = Array.isArray(list)
+      ? list.filter((r) => String(r.valor_carton_uuid || '').trim() === targetVal)
+      : [];
+
+    if (matchingRows.length > 0) {
+      const lastRow = matchingRows[matchingRows.length - 1];
       const hasCierreFin = lastRow.cierre_fin !== null && lastRow.cierre_fin !== undefined && String(lastRow.cierre_fin).trim() !== '';
       const nextInicioVal = hasCierreFin ? lastRow.cierre_fin : lastRow.fin;
       formInicio = (nextInicioVal !== null && nextInicioVal !== undefined) ? String(nextInicioVal) : '';
@@ -241,6 +269,7 @@
       }
     }
     isValorLocked = true;
+    applySequentialInicioForNew(rows, formValorUuid);
   }
 
   // Agrupar valores por sala, poniendo primero la sala del libro actual
@@ -264,6 +293,13 @@
 
   $: selectedValorObj = allValoresCartones.find((v) => String(v.uuid || v.id) === String(formValorUuid)) || null;
 
+  function getRowValorColor(row) {
+    if (!row?.valor_carton_uuid) return '';
+    if (row.valor_carton_color) return row.valor_carton_color;
+    const match = allValoresCartones.find((v) => String(v.uuid || v.id) === String(row.valor_carton_uuid));
+    return match?.color || '';
+  }
+
   function formatValorOptionLabel(v) {
     if (!v) return '—';
     const real = Number(v.valor_real ?? 0).toFixed(2);
@@ -286,6 +322,7 @@
     formValorUuid = newVal;
     routeValorUuid = newVal;
     isValorLocked = true;
+    applySequentialInicioForNew(rows, newVal);
     if (newVal) {
       syncValorToRoute(newVal);
     }
@@ -637,6 +674,7 @@
         routeValorUuid = p3;
         if (formValorUuid !== p3) {
           formValorUuid = p3;
+          applySequentialInicioForNew(rows, p3);
         }
         if (p4 === 'resumen') {
           activeSubvista = 'resumen';
@@ -791,6 +829,10 @@
                   >
                     <span class="valor-locked-text">
                       {#if selectedValorObj}
+                        <span
+                          class="valor-inline-color-dot"
+                          style="background-color: {selectedValorObj.color || '#3b82f6'};"
+                        ></span>
                         {formatValorOptionLabel(selectedValorObj)}
                         {#if selectedValorObj.sala_nombre && String(selectedValorObj.sala_uuid) !== String(libro?.sala_uuid)}
                           <span class="valor-other-sala-tag">{selectedValorObj.sala_nombre}</span>
@@ -989,44 +1031,56 @@
                       })()}
                       {@const totalPartidas = totalCartones + liveTotalCierre}
                       {@const hasSavedCierre = (row.cierre_inicio !== null && row.cierre_inicio !== undefined) || (row.cierre_fin !== null && row.cierre_fin !== undefined)}
+                      {@const rowTime = formatTimeCaracas(row.created_at)}
+                      {@const rowValorColor = getRowValorColor(row)}
                       <tr class="datos-row" class:row-editing={editingRowUuid === rowId}>
-                        <td class="td-center td-index">
-                          {#if isLast && canDelete}
-                            {#if deletingRowUuid === rowId}
-                              <div class="del-num-confirm">
+                        <td
+                          class="td-center td-index"
+                          class:td-index-colored={Boolean(rowValorColor)}
+                          style={rowValorColor ? `background-color: ${rowValorColor};` : ''}
+                          title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
+                        >
+                          <div class="num-time-stack">
+                            {#if isLast && canDelete}
+                              {#if deletingRowUuid === rowId}
+                                <div class="del-num-confirm">
+                                  <button
+                                    type="button"
+                                    class="btn-num-ok"
+                                    title="Confirmar eliminación"
+                                    aria-label="Confirmar eliminación"
+                                    on:click={() => confirmDeleteRow(rowId)}
+                                  >
+                                    ✓
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="btn-num-no"
+                                    title="Cancelar"
+                                    aria-label="Cancelar"
+                                    on:click={() => (deletingRowUuid = null)}
+                                  >
+                                    ↩
+                                  </button>
+                                </div>
+                              {:else}
                                 <button
                                   type="button"
-                                  class="btn-num-ok"
-                                  title="Confirmar eliminación"
-                                  aria-label="Confirmar eliminación"
-                                  on:click={() => confirmDeleteRow(rowId)}
+                                  class="btn-num-del"
+                                  title="Eliminar registro #{idx + 1}"
+                                  aria-label="Eliminar último registro"
+                                  on:click={() => (deletingRowUuid = rowId)}
                                 >
-                                  ✓
+                                  ✕
                                 </button>
-                                <button
-                                  type="button"
-                                  class="btn-num-no"
-                                  title="Cancelar"
-                                  aria-label="Cancelar"
-                                  on:click={() => (deletingRowUuid = null)}
-                                >
-                                  ↩
-                                </button>
-                              </div>
+                              {/if}
                             {:else}
-                              <button
-                                type="button"
-                                class="btn-num-del"
-                                title="Eliminar registro #{idx + 1}"
-                                aria-label="Eliminar último registro"
-                                on:click={() => (deletingRowUuid = rowId)}
-                              >
-                                ✕
-                              </button>
+                              <span class="row-num-val">{idx + 1}</span>
+                              {#if rowTime}
+                                <span class="row-time-tiny">{rowTime}</span>
+                              {/if}
                             {/if}
-                          {:else}
-                            {idx + 1}
-                          {/if}
+                          </div>
                         </td>
                         <td class="td-inicios-group">
                           <div class="inicios-combined-box">
@@ -1685,10 +1739,22 @@
   }
 
   .valor-locked-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+  }
+
+  .valor-inline-color-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+    flex-shrink: 0;
   }
 
   .valor-other-sala-tag {
@@ -1955,6 +2021,39 @@
   .td-right { text-align: right; padding: 9px 10px; }
 
   .td-index { font-weight: 700; color: #64748b; }
+
+  .td-index.td-index-colored {
+    color: #000000;
+  }
+
+  .td-index.td-index-colored .row-num-val {
+    color: #000000;
+    font-weight: 800;
+  }
+
+  .td-index.td-index-colored .row-time-tiny {
+    color: #000000;
+    font-weight: 700;
+    opacity: 0.85;
+  }
+
+  .num-time-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    line-height: 1.1;
+  }
+
+  .row-time-tiny {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #94a3b8;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.1px;
+    white-space: nowrap;
+  }
   .td-bold { font-weight: 700; color: #0f172a; }
   .td-num { font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 

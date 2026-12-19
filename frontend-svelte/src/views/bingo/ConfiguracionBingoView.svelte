@@ -140,14 +140,31 @@
   let deletingRangoUuid = null;
 
   // Estado Valores de Cartones
+  const COLOR_PRESETS = [
+    "#3b82f6",
+    "#1d4ed8",
+    "#10b981",
+    "#f59e0b",
+    "#ef4444",
+    "#8b5cf6",
+    "#ec4899",
+    "#06b6d4",
+    "#334155"
+  ];
   let valores = [];
   let loadingValores = false;
   let savingValor = false;
   let valorNombre = "";
   let valorReal = "";
   let valorAlka = "";
+  let valorColor = "#3b82f6";
   let editingValorUuid = null;
   let deletingValorUuid = null;
+
+  function getInitialChar(name) {
+    const clean = String(name || "").trim();
+    return clean ? clean.charAt(0).toUpperCase() : "V";
+  }
 
   let lastLoadedSala = "";
   $: if (selectedSalaUuid && selectedSalaUuid !== lastLoadedSala) {
@@ -181,6 +198,7 @@
     valorNombre = "";
     valorReal = "";
     valorAlka = "";
+    valorColor = "#3b82f6";
     editingValorUuid = null;
     deletingValorUuid = null;
   }
@@ -351,6 +369,7 @@
           nombre: clean,
           valor_real: numReal,
           valor_alka: numAlka,
+          color: valorColor || "#3b82f6",
           sala_uuid: selectedSalaUuid
         })
       });
@@ -363,6 +382,7 @@
       valorNombre = "";
       valorReal = "";
       valorAlka = "";
+      valorColor = "#3b82f6";
       editingValorUuid = null;
       await loadValores(selectedSalaUuid);
     } catch (err) {
@@ -377,6 +397,7 @@
     valorNombre = item.nombre || "";
     valorReal = item.valor_real !== undefined && item.valor_real !== null ? String(item.valor_real) : "0";
     valorAlka = item.valor_alka !== undefined && item.valor_alka !== null ? String(item.valor_alka) : "0";
+    valorColor = item.color || "#3b82f6";
     deletingValorUuid = null;
   }
 
@@ -385,6 +406,7 @@
     valorNombre = "";
     valorReal = "";
     valorAlka = "";
+    valorColor = "#3b82f6";
   }
 
   async function confirmDeleteValor(uuid) {
@@ -699,6 +721,44 @@
               </div>
             </div>
 
+            <div class="form-section-box">
+              <div class="color-label-row">
+                <label class="field-label" for="valor-carton-color">COLOR</label>
+                <span class="color-hex-tag">{valorColor.toUpperCase()}</span>
+              </div>
+              <div class="color-picker-row">
+                <label
+                  class="color-circle-input-wrap"
+                  style="background-color: {valorColor};"
+                  title="Haz clic para elegir cualquier color"
+                >
+                  <input
+                    id="valor-carton-color"
+                    type="color"
+                    class="color-native-hidden"
+                    bind:value={valorColor}
+                    disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                  />
+                  <span class="color-circle-letter">{getInitialChar(valorNombre)}</span>
+                </label>
+
+                <div class="color-presets-list">
+                  {#each COLOR_PRESETS as preset}
+                    <button
+                      type="button"
+                      class="color-preset-dot"
+                      class:selected={valorColor.toLowerCase() === preset.toLowerCase()}
+                      style="background-color: {preset};"
+                      title={preset}
+                      aria-label="Seleccionar color {preset}"
+                      disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                      on:click={() => (valorColor = preset)}
+                    ></button>
+                  {/each}
+                </div>
+              </div>
+            </div>
+
             <div class="form-actions">
               <button
                 type="submit"
@@ -733,6 +793,7 @@
                 <thead>
                   <tr>
                     <th class="th-center th-num">N°</th>
+                    <th class="th-center th-color">Color</th>
                     <th class="th-left">Nombre</th>
                     <th class="th-right">Valor Real</th>
                     <th class="th-right">Valor Alt + K</th>
@@ -742,11 +803,11 @@
                 <tbody>
                   {#if loadingValores}
                     <tr>
-                      <td colspan="5" class="td-empty">Cargando valores de cartones...</td>
+                      <td colspan="6" class="td-empty">Cargando valores de cartones...</td>
                     </tr>
                   {:else if valores.length === 0}
                     <tr>
-                      <td colspan="5" class="td-empty">
+                      <td colspan="6" class="td-empty">
                         No hay valores de cartones registrados para <b>{selectedSala.nombre}</b>.
                       </td>
                     </tr>
@@ -755,6 +816,15 @@
                       {@const itemId = item.uuid || item.id}
                       <tr class="datos-row" class:row-editing={editingValorUuid === itemId}>
                         <td class="td-center td-index">{idx + 1}</td>
+                        <td class="td-center">
+                          <span
+                            class="valor-color-badge"
+                            style="background-color: {item.color || '#3b82f6'};"
+                            title={item.color || '#3b82f6'}
+                          >
+                            {getInitialChar(item.nombre)}
+                          </span>
+                        </td>
                         <td class="td-left td-bold">{item.nombre}</td>
                         <td class="td-right td-num">{formatMoney(item.valor_real)}</td>
                         <td class="td-right td-num">{formatMoney(item.valor_alka)}</td>
@@ -1363,7 +1433,113 @@
   .th-left { text-align: left; }
   .th-right { text-align: right; }
   .th-num { width: 55px; }
+  .th-color { width: 68px; }
   .th-actions { width: 175px; }
+
+  /* Selector circular de color (estilo círculo con borde blanco y sombra) */
+  .color-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .color-hex-tag {
+    font-family: monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    padding: 1px 7px;
+    border-radius: 5px;
+  }
+
+  .color-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .color-circle-input-wrap {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 2px 7px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .color-circle-input-wrap:hover {
+    transform: scale(1.06);
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.28), 0 0 0 1.5px #3b82f6;
+  }
+
+  .color-native-hidden {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .color-circle-letter {
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 900;
+    line-height: 1;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    pointer-events: none;
+  }
+
+  .color-presets-list {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .color-preset-dot {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+    cursor: pointer;
+    padding: 0;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .color-preset-dot:hover:not(:disabled) {
+    transform: scale(1.14);
+  }
+
+  .color-preset-dot.selected {
+    box-shadow: 0 0 0 2px #0f172a, 0 2px 6px rgba(15, 23, 42, 0.28);
+    transform: scale(1.1);
+  }
+
+  .valor-color-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
 
   .datos-row {
     border-bottom: 1px solid #f1f5f9;

@@ -473,6 +473,7 @@ export async function initDb() {
           nombre VARCHAR(255) NOT NULL,
           valor_real NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
           valor_alka NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+          color VARCHAR(20) DEFAULT '#3b82f6',
           sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
           active INTEGER DEFAULT 1,
           is_deleted BOOLEAN DEFAULT false,
@@ -481,6 +482,7 @@ export async function initDb() {
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
       `;
+      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS color VARCHAR(20) DEFAULT '#3b82f6';`;
       await sql`CREATE INDEX IF NOT EXISTS valores_cartones_sala_uuid_idx ON valores_cartones (sala_uuid);`;
 
       await sql`

@@ -9593,6 +9593,7 @@ export async function getValoresCartonesModel(params = {}) {
       vc.nombre,
       vc.valor_real,
       vc.valor_alka,
+      COALESCE(vc.color, '#3b82f6') AS color,
       vc.sala_uuid,
       vc.sala_uuid AS sala_id,
       s.nombre AS sala_nombre,
@@ -9618,6 +9619,7 @@ export async function createValorCartonModel(data) {
   const valorAlka = Number(data.valor_alka ?? 0);
   if (Number.isNaN(valorReal) || valorReal < 0) throw new Error('Valor real inválido');
   if (Number.isNaN(valorAlka) || valorAlka < 0) throw new Error('Valor alka inválido');
+  const cleanColor = String(data.color || '#3b82f6').trim() || '#3b82f6';
   const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
 
   if (isPgConnected && sql) {
@@ -9633,8 +9635,8 @@ export async function createValorCartonModel(data) {
     }
 
     const rows = await sql`
-      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, sala_uuid)
-      VALUES (${newUuid}::uuid, ${cleanNombre}, ${valorReal}, ${valorAlka}, ${targetSalaUuid}::uuid)
+      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, color, sala_uuid)
+      VALUES (${newUuid}::uuid, ${cleanNombre}, ${valorReal}, ${valorAlka}, ${cleanColor}, ${targetSalaUuid}::uuid)
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
     const created = rows[0];
@@ -9671,6 +9673,7 @@ export async function updateValorCartonModel(id, data) {
   const valorAlka = data.valor_alka !== undefined ? Number(data.valor_alka) : null;
   if (valorReal !== null && (Number.isNaN(valorReal) || valorReal < 0)) throw new Error('Valor real inválido');
   if (valorAlka !== null && (Number.isNaN(valorAlka) || valorAlka < 0)) throw new Error('Valor alka inválido');
+  const cleanColor = data.color !== undefined && String(data.color).trim() ? String(data.color).trim() : null;
   const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
   const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
 
@@ -9701,6 +9704,7 @@ export async function updateValorCartonModel(id, data) {
         nombre = COALESCE(${cleanNombre}, nombre),
         valor_real = COALESCE(${valorReal}, valor_real),
         valor_alka = COALESCE(${valorAlka}, valor_alka),
+        color = COALESCE(${cleanColor}, color),
         sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
         updated_at = CURRENT_TIMESTAMP
       WHERE uuid = ${targetUuid}::uuid
@@ -9748,6 +9752,7 @@ export async function getSubeYBajaLibroBingoModel(libroBingoId) {
       vc.nombre AS valor_carton_nombre,
       vc.valor_real,
       vc.valor_alka,
+      COALESCE(vc.color, '#3b82f6') AS valor_carton_color,
       sb.inicio,
       sb.fin,
       sb.cierre_inicio,
@@ -9844,11 +9849,12 @@ export async function createSubeYBajaLibroBingoModel(data) {
       if (rRows[0]) created.rango_nombre = rRows[0].nombre;
     }
     if (created && created.valor_carton_uuid) {
-      const vRows = await sql`SELECT nombre, valor_real, valor_alka FROM valores_cartones WHERE uuid = ${created.valor_carton_uuid}::uuid LIMIT 1`;
+      const vRows = await sql`SELECT nombre, valor_real, valor_alka, COALESCE(color, '#3b82f6') AS color FROM valores_cartones WHERE uuid = ${created.valor_carton_uuid}::uuid LIMIT 1`;
       if (vRows[0]) {
         created.valor_carton_nombre = vRows[0].nombre;
         created.valor_real = vRows[0].valor_real;
         created.valor_alka = vRows[0].valor_alka;
+        created.valor_carton_color = vRows[0].color;
       }
     }
     return created;
@@ -9981,16 +9987,18 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
       updated.rango_nombre = null;
     }
     if (updated && updated.valor_carton_uuid) {
-      const vRows = await sql`SELECT nombre, valor_real, valor_alka FROM valores_cartones WHERE uuid = ${updated.valor_carton_uuid}::uuid LIMIT 1`;
+      const vRows = await sql`SELECT nombre, valor_real, valor_alka, COALESCE(color, '#3b82f6') AS color FROM valores_cartones WHERE uuid = ${updated.valor_carton_uuid}::uuid LIMIT 1`;
       if (vRows[0]) {
         updated.valor_carton_nombre = vRows[0].nombre;
         updated.valor_real = vRows[0].valor_real;
         updated.valor_alka = vRows[0].valor_alka;
+        updated.valor_carton_color = vRows[0].color;
       }
     } else if (updated) {
       updated.valor_carton_nombre = null;
       updated.valor_real = null;
       updated.valor_alka = null;
+      updated.valor_carton_color = null;
     }
     return updated;
   }
