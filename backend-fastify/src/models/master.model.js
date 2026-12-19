@@ -9185,20 +9185,30 @@ export async function getLibrosBingoModel(params = {}) {
       SELECT
         sb.libro_bingo_uuid,
         COUNT(sb.uuid)::int AS total_registros,
-        COALESCE(SUM(GREATEST(0, sb.fin - sb.inicio)), 0)::int AS total_cartones,
+        COALESCE(SUM(
+          CASE
+            WHEN sb.fin >= sb.inicio THEN (sb.fin - sb.inicio) + 1
+            ELSE 0
+          END
+        ), 0)::int AS total_cartones,
         COALESCE(SUM(
           CASE
             WHEN sb.cierre_inicio IS NOT NULL AND sb.cierre_fin IS NOT NULL AND sb.cierre_fin >= sb.cierre_inicio
-            THEN (sb.cierre_fin - sb.cierre_inicio)
+            THEN (sb.cierre_fin - sb.cierre_inicio) + 1
             ELSE 0
           END
         ), 0)::int AS total_cartones_cierre,
         (
-          COALESCE(SUM(GREATEST(0, sb.fin - sb.inicio)), 0) +
+          COALESCE(SUM(
+            CASE
+              WHEN sb.fin >= sb.inicio THEN (sb.fin - sb.inicio) + 1
+              ELSE 0
+            END
+          ), 0) +
           COALESCE(SUM(
             CASE
               WHEN sb.cierre_inicio IS NOT NULL AND sb.cierre_fin IS NOT NULL AND sb.cierre_fin >= sb.cierre_inicio
-              THEN (sb.cierre_fin - sb.cierre_inicio)
+              THEN (sb.cierre_fin - sb.cierre_inicio) + 1
               ELSE 0
             END
           ), 0)
@@ -9947,8 +9957,8 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
     if (nextCierreInicio === null) {
       nextCierreFin = null;
     }
-    if (nextCierreInicio !== null && nextCierreInicio < nextFin) {
-      throw new Error('Cierre Inicio no puede ser menor a Fin');
+    if (nextCierreInicio !== null && nextCierreInicio <= nextFin) {
+      throw new Error(`Cierre Inicio debe ser mayor a Fin (mínimo ${nextFin + 1})`);
     }
     if (nextCierreInicio !== null && nextCierreFin !== null && nextCierreInicio > nextCierreFin) {
       throw new Error('Cierre Inicio no puede ser mayor a Cierre Fin');

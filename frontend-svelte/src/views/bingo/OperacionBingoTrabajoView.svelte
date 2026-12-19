@@ -84,6 +84,12 @@
     }
   }
 
+  function formatMoney(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return '0.00';
+    return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
   function formatDateDisplay(val) {
     if (!val) return '—';
     const str = String(val).trim();
@@ -135,8 +141,8 @@
   function calcTotalCartones(row) {
     const ini = Number(row?.inicio ?? 0);
     const fin = Number(row?.fin ?? 0);
-    if (!Number.isFinite(ini) || !Number.isFinite(fin)) return 0;
-    return Math.max(0, fin - ini);
+    if (!Number.isFinite(ini) || !Number.isFinite(fin) || fin < ini) return 0;
+    return (fin - ini) + 1;
   }
 
   function calcTotalCartonesCierre(row) {
@@ -147,7 +153,7 @@
     const ci = Number(ciRaw);
     const cf = Number(cfRaw);
     if (!Number.isFinite(ci) || !Number.isFinite(cf) || cf < ci) return 0;
-    return cf - ci;
+    return (cf - ci) + 1;
   }
 
   function closeCierreEdit() {
@@ -171,8 +177,11 @@
     if (matchingRows.length > 0) {
       const lastRow = matchingRows[matchingRows.length - 1];
       const hasCierreFin = lastRow.cierre_fin !== null && lastRow.cierre_fin !== undefined && String(lastRow.cierre_fin).trim() !== '';
-      const nextInicioVal = hasCierreFin ? lastRow.cierre_fin : lastRow.fin;
-      formInicio = (nextInicioVal !== null && nextInicioVal !== undefined) ? String(nextInicioVal) : '';
+      const lastEndVal = hasCierreFin ? lastRow.cierre_fin : lastRow.fin;
+      const lastEndNum = lastEndVal !== null && lastEndVal !== undefined && String(lastEndVal).trim() !== ''
+        ? Math.trunc(Number(lastEndVal))
+        : NaN;
+      formInicio = Number.isFinite(lastEndNum) ? String(lastEndNum + 1) : '';
       isInicioLocked = formInicio !== '';
     } else {
       formInicio = '';
@@ -353,7 +362,7 @@
   $: previewFinNum = formFin !== '' && formFin !== null ? Number(formFin) : NaN;
   $: hasBothBounds = !Number.isNaN(previewInicioNum) && !Number.isNaN(previewFinNum);
   $: isFormRangeInvalid = hasBothBounds && previewInicioNum > previewFinNum;
-  $: previewTotalCartones = hasBothBounds && !isFormRangeInvalid ? (previewFinNum - previewInicioNum) : null;
+  $: previewTotalCartones = hasBothBounds && !isFormRangeInvalid ? ((previewFinNum - previewInicioNum) + 1) : null;
 
   async function unlockInicioOnDblClick() {
     if (!isInicioLocked) return;
@@ -364,6 +373,18 @@
       inicioInputEl.focus();
       inicioInputEl.select();
     }
+  }
+
+  async function focusFinInput() {
+    await tick();
+    if (finInputEl && !finInputEl.disabled) {
+      finInputEl.focus();
+    }
+    requestAnimationFrame(() => {
+      if (finInputEl && !finInputEl.disabled) {
+        finInputEl.focus();
+      }
+    });
   }
 
   async function handleSubmitForm() {
@@ -398,6 +419,7 @@
     }
 
     savingForm = true;
+    let savedOk = false;
     try {
       const url = editingRowUuid
         ? toBackendUrl(`/api/master/libros-bingo/${libroBingoId}/sube-y-baja/${editingRowUuid}`)
@@ -423,12 +445,15 @@
       editingRowUuid = null;
       formFin = '';
       await loadSubeYBajaRows(libroBingoId, true);
-      await tick();
-      if (finInputEl) finInputEl.focus();
+      savedOk = true;
     } catch (err) {
       triggerToast(err.message || 'Error al guardar registro', 'error');
     } finally {
       savingForm = false;
+    }
+
+    if (savedOk) {
+      await focusFinInput();
     }
   }
 
@@ -481,8 +506,8 @@
   async function persistRowCierre(row, ciNum, cfNum) {
     const id = String(row.uuid || row.id);
 
-    if (ciNum !== null && ciNum < Number(row.fin)) {
-      triggerToast(`Cierre Inicio no puede ser menor a Fin (${formatInt(row.fin)})`, 'error');
+    if (ciNum !== null && ciNum <= Number(row.fin)) {
+      triggerToast(`Cierre Inicio debe ser mayor a Fin (mínimo ${formatInt(Number(row.fin) + 1)})`, 'error');
       return false;
     }
     if (ciNum !== null && cfNum !== null && ciNum > cfNum) {
@@ -510,6 +535,7 @@
       if (!editingRowUuid) {
         applySequentialInicioForNew(rows);
       }
+      await focusFinInput();
       return true;
     } catch (err) {
       triggerToast(err.message || 'Error al guardar cierre', 'error');
@@ -531,11 +557,12 @@
 
     if (isRowEmpty) {
       // Estaba vacío: sin importar si hizo clic en Cierre Inicio o Cierre Fin,
-      // pone Fin en Cierre Inicio (deshabilitado) y habilita + enfoca Cierre Fin
+      // pone Fin + 1 en Cierre Inicio (deshabilitado) y habilita + enfoca Cierre Fin
+      const nextCierreIni = Number.isFinite(Number(row.fin)) ? String(Math.trunc(Number(row.fin)) + 1) : '';
       cierreEdit = {
         rowId: id,
         activeField: 'fin',
-        cierre_inicio: String(row.fin ?? ''),
+        cierre_inicio: nextCierreIni,
         cierre_fin: '',
         isNewFromEmpty: true,
         saving: false
@@ -550,10 +577,11 @@
     }
 
     // Ya tiene data cargada: el campo donde hizo clic se habilita para actualizar
+    const fallbackCierreIni = Number.isFinite(Number(row.fin)) ? String(Math.trunc(Number(row.fin)) + 1) : '';
     cierreEdit = {
       rowId: id,
       activeField: field,
-      cierre_inicio: hasSavedCI ? String(row.cierre_inicio) : String(row.fin ?? ''),
+      cierre_inicio: hasSavedCI ? String(row.cierre_inicio) : fallbackCierreIni,
       cierre_fin: hasSavedCF ? String(row.cierre_fin) : '',
       isNewFromEmpty: false,
       saving: false
@@ -581,7 +609,7 @@
         closeCierreEdit();
         return;
       }
-      const ciNum = rawCI !== '' ? Math.trunc(Number(rawCI)) : Math.trunc(Number(row.fin));
+      const ciNum = rawCI !== '' ? Math.trunc(Number(rawCI)) : (Math.trunc(Number(row.fin)) + 1);
       if (cfNum < ciNum) {
         triggerToast(`Cierre Fin no puede ser menor a Cierre Inicio (${formatInt(ciNum)})`, 'error');
         closeCierreEdit();
@@ -600,8 +628,8 @@
         return;
       }
       const rowFin = Math.trunc(Number(row.fin));
-      if (ciNum < rowFin) {
-        triggerToast(`Cierre Inicio no puede ser menor a Fin (${formatInt(rowFin)})`, 'error');
+      if (ciNum <= rowFin) {
+        triggerToast(`Cierre Inicio debe ser mayor a Fin (mínimo ${formatInt(rowFin + 1)})`, 'error');
         closeCierreEdit();
         return;
       }
@@ -637,29 +665,129 @@
     { totalCartones: 0, totalCartonesCierre: 0, totalPartidas: 0 }
   );
 
-  $: resumenPorRango = (() => {
-    const map = new Map();
+  $: leyendaValores = (() => {
+    const salaId = String(libro?.sala_uuid || '');
+    const seen = new Set();
+    const list = [];
+
+    for (const v of allValoresCartones) {
+      if (salaId && String(v.sala_uuid || '') !== salaId) continue;
+      const vid = String(v.uuid || v.id || '');
+      if (!vid || seen.has(vid)) continue;
+      seen.add(vid);
+      list.push({
+        uuid: vid,
+        nombre: v.nombre || 'Sin nombre',
+        color: v.color || '#3b82f6'
+      });
+    }
+
     for (const r of rows) {
-      const key = r.rango_nombre || 'Sin Rango';
+      const vid = String(r.valor_carton_uuid || '');
+      if (!vid || seen.has(vid)) continue;
+      const matched = allValoresCartones.find((v) => String(v.uuid || v.id) === vid);
+      seen.add(vid);
+      list.push({
+        uuid: vid,
+        nombre: r.valor_carton_nombre || matched?.nombre || 'Valor',
+        color: r.valor_carton_color || matched?.color || '#3b82f6'
+      });
+    }
+
+    return list;
+  })();
+
+  $: cuadreCartones = (() => {
+    const salaId = String(libro?.sala_uuid || '');
+    const map = new Map();
+
+    // 1) Registrar primero todos los valores configurados de la sala del libro
+    for (const v of allValoresCartones) {
+      if (salaId && String(v.sala_uuid || '') !== salaId) continue;
+      const vid = String(v.uuid || v.id || '');
+      if (!vid || map.has(vid)) continue;
+      map.set(vid, {
+        key: vid,
+        nombre: v.nombre || 'Sin nombre',
+        color: v.color || '#3b82f6',
+        valorReal: Number(v.valor_real || 0),
+        valorAlka: Number(v.valor_alka || 0),
+        registros: 0,
+        inicio: null,
+        final: null,
+        totalCartones: 0,
+        totalPartidas: 0,
+        totalAltK: 0,
+        totalReal: 0
+      });
+    }
+
+    // 2) Recorrer todos los registros de Sube y Baja filtrando por valor_carton_uuid
+    for (const r of rows) {
+      const rawVid = String(r.valor_carton_uuid || '').trim();
+      const key = rawVid || '__sin_valor__';
+
       if (!map.has(key)) {
+        const matched = rawVid
+          ? allValoresCartones.find((v) => String(v.uuid || v.id) === rawVid)
+          : null;
         map.set(key, {
-          rango: key,
+          key,
+          nombre: rawVid ? (r.valor_carton_nombre || matched?.nombre || 'Sin nombre') : 'Sin Valor',
+          color: rawVid ? (r.valor_carton_color || matched?.color || '#94a3b8') : '#94a3b8',
+          valorReal: Number(r.valor_real ?? matched?.valor_real ?? 0),
+          valorAlka: Number(r.valor_alka ?? matched?.valor_alka ?? 0),
           registros: 0,
+          inicio: null,
+          final: null,
           totalCartones: 0,
-          totalCartonesCierre: 0,
-          totalPartidas: 0
+          totalPartidas: 0,
+          totalAltK: 0,
+          totalReal: 0
         });
       }
-      const g = map.get(key);
+
+      const item = map.get(key);
       const tc = calcTotalCartones(r);
       const tcc = calcTotalCartonesCierre(r);
-      g.registros += 1;
-      g.totalCartones += tc;
-      g.totalCartonesCierre += tcc;
-      g.totalPartidas += tc + tcc;
+      const partidasRow = tc + tcc;
+
+      if (item.registros === 0) {
+        item.inicio = r.inicio !== null && r.inicio !== undefined ? Number(r.inicio) : null;
+      }
+
+      const hasCierreFin =
+        r.cierre_fin !== null &&
+        r.cierre_fin !== undefined &&
+        String(r.cierre_fin).trim() !== '';
+      const rowFinalVal = hasCierreFin ? r.cierre_fin : r.fin;
+      item.final = rowFinalVal !== null && rowFinalVal !== undefined ? Number(rowFinalVal) : item.final;
+
+      item.registros += 1;
+      item.totalCartones += partidasRow;
     }
-    return Array.from(map.values());
+
+    // 3) Calcular Total Alt + K y Total Real por cada valor
+    const result = [];
+    for (const item of map.values()) {
+      item.totalAltK = item.totalCartones * item.valorAlka;
+      item.totalReal = item.totalCartones * item.valorReal;
+      result.push(item);
+    }
+
+    return result;
   })();
+
+  $: cuadreTotals = cuadreCartones.reduce(
+    (acc, item) => {
+      acc.registros += item.registros;
+      acc.totalCartones += item.totalCartones;
+      acc.totalAltK += item.totalAltK;
+      acc.totalReal += item.totalReal;
+      return acc;
+    },
+    { registros: 0, totalCartones: 0, totalAltK: 0, totalReal: 0 }
+  );
 
   function parseRoute(routeStr) {
     if (!routeStr) return;
@@ -987,8 +1115,22 @@
           </div>
 
           <div class="cierre-help-strip">
-            <span><b>Cierre (solo último registro):</b> Clic en cualquier campo vacío coloca <b>Fin</b> en Cierre Inicio y enfoca <b>Cierre Fin</b>. Con datos cargados, haz clic en el campo que desees actualizar.</span>
-            <span><b>Guardar:</b> Enter o Tab (vacío o 0 cancela).</span>
+            <div class="help-line">
+              <span><b>Cierre (solo último registro):</b> 1 clic para definir cierres (<b>Cierre Inicio</b> no se define si no se define <b>Cierre Fin</b>). <b>Enter</b> o <b>Tab</b> para guardar.</span>
+            </div>
+            {#if leyendaValores.length > 0}
+              <div class="color-legend-row">
+                <span class="color-legend-title">Colores:</span>
+                <div class="color-legend-items">
+                  {#each leyendaValores as item (item.uuid)}
+                    <span class="color-legend-chip">
+                      <span class="color-legend-dot" style="background-color: {item.color};"></span>
+                      <span>{item.nombre}</span>
+                    </span>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           </div>
 
           <div class="card-table-datos">
@@ -999,7 +1141,7 @@
                     <th class="th-center th-num">N°</th>
                     <th class="th-center th-inicios-group">Inicios y Finales</th>
                     <th class="th-center th-cierre-group">Cierre</th>
-                    <th class="th-right">Total Partidas</th>
+                    <th class="th-right">Totales</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1027,7 +1169,7 @@
                         if (String(displayCI).trim() === '' || String(displayCF).trim() === '') return 0;
                         const ci = Number(displayCI);
                         const cf = Number(displayCF);
-                        return Number.isFinite(ci) && Number.isFinite(cf) && cf >= ci ? (cf - ci) : 0;
+                        return Number.isFinite(ci) && Number.isFinite(cf) && cf >= ci ? ((cf - ci) + 1) : 0;
                       })()}
                       {@const totalPartidas = totalCartones + liveTotalCierre}
                       {@const hasSavedCierre = (row.cierre_inicio !== null && row.cierre_inicio !== undefined) || (row.cierre_fin !== null && row.cierre_fin !== undefined)}
@@ -1041,44 +1183,9 @@
                           title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
                         >
                           <div class="num-time-stack">
-                            {#if isLast && canDelete}
-                              {#if deletingRowUuid === rowId}
-                                <div class="del-num-confirm">
-                                  <button
-                                    type="button"
-                                    class="btn-num-ok"
-                                    title="Confirmar eliminación"
-                                    aria-label="Confirmar eliminación"
-                                    on:click={() => confirmDeleteRow(rowId)}
-                                  >
-                                    ✓
-                                  </button>
-                                  <button
-                                    type="button"
-                                    class="btn-num-no"
-                                    title="Cancelar"
-                                    aria-label="Cancelar"
-                                    on:click={() => (deletingRowUuid = null)}
-                                  >
-                                    ↩
-                                  </button>
-                                </div>
-                              {:else}
-                                <button
-                                  type="button"
-                                  class="btn-num-del"
-                                  title="Eliminar registro #{idx + 1}"
-                                  aria-label="Eliminar último registro"
-                                  on:click={() => (deletingRowUuid = rowId)}
-                                >
-                                  ✕
-                                </button>
-                              {/if}
-                            {:else}
-                              <span class="row-num-val">{idx + 1}</span>
-                              {#if rowTime}
-                                <span class="row-time-tiny">{rowTime}</span>
-                              {/if}
+                            <span class="row-num-val">{idx + 1}</span>
+                            {#if rowTime}
+                              <span class="row-time-tiny">{rowTime}</span>
                             {/if}
                           </div>
                         </td>
@@ -1199,12 +1306,46 @@
                   {/if}
                 </tbody>
                 {#if rows.length > 0}
+                  {@const lastRow = rows[rows.length - 1]}
+                  {@const lastRowId = String(lastRow?.uuid || lastRow?.id || '')}
                   <tfoot>
                     <tr class="totals-row">
-                      <td class="td-center td-num">{rows.length}</td>
-                      <td class="td-inicios-group">
+                      <td colspan="2" class="td-inicios-group td-footer-merged">
                         <div class="inicios-combined-box">
-                          <span class="totals-label-inline">TOTALES</span>
+                          <div class="footer-delete-slot">
+                            {#if canDelete && lastRowId}
+                              {#if deletingRowUuid === lastRowId}
+                                <div class="footer-del-confirm">
+                                  <span class="footer-del-ask">¿Borrar #{rows.length}?</span>
+                                  <button
+                                    type="button"
+                                    class="btn-footer-del-ok"
+                                    on:click={() => confirmDeleteRow(lastRowId)}
+                                  >
+                                    Sí
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="btn-footer-del-no"
+                                    on:click={() => (deletingRowUuid = null)}
+                                  >
+                                    No
+                                  </button>
+                                </div>
+                              {:else}
+                                <button
+                                  type="button"
+                                  class="btn-footer-del-last"
+                                  title="Eliminar el último registro (#{rows.length})"
+                                  on:click={() => (deletingRowUuid = lastRowId)}
+                                >
+                                  Borrar registro #{rows.length}
+                                </button>
+                              {/if}
+                            {:else}
+                              <span class="totals-label-inline">TOTALES ({rows.length})</span>
+                            {/if}
+                          </div>
                           <div class="cartones-stack inicios-cartones-meta">
                             <span class="td-num">{formatInt(totals.totalCartones)}</span>
                             {#if totals.totalCartones > 0}
@@ -1257,108 +1398,92 @@
         <div class="metrics-cards-grid">
           <div class="metric-card">
             <span class="mc-title">Total Cartones</span>
-            <span class="mc-value accent-blue">{formatInt(totals.totalCartones)}</span>
-            {#if totals.totalCartones > 0}
-              <span class="mc-sub">({formatSeriesLabel(totals.totalCartones)})</span>
-            {/if}
-          </div>
-          <div class="metric-card">
-            <span class="mc-title">Total Cartones Cierre</span>
-            <span class="mc-value accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
-            {#if totals.totalCartonesCierre > 0}
-              <span class="mc-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
-            {/if}
-          </div>
-          <div class="metric-card">
-            <span class="mc-title">Total Partidas</span>
-            <span class="mc-value accent-green">{formatInt(totals.totalPartidas)}</span>
+            <span class="mc-value accent-blue">{formatInt(totals.totalPartidas)}</span>
             {#if totals.totalPartidas > 0}
               <span class="mc-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
             {/if}
           </div>
+          <div class="metric-card">
+            <span class="mc-title">Total Partidas</span>
+            <span class="mc-value accent-green">{formatInt(rows.length)}</span>
+          </div>
+          <div class="metric-card">
+            <span class="mc-title">Total Alt + K</span>
+            <span class="mc-value accent-indigo">{formatMoney(cuadreTotals.totalAltK)}</span>
+          </div>
+          <div class="metric-card">
+            <span class="mc-title">Total Real</span>
+            <span class="mc-value accent-green">{formatMoney(cuadreTotals.totalReal)}</span>
+          </div>
         </div>
 
         <div class="card-table-datos">
+          <div class="cuadre-header-bar">
+            <h3 class="cuadre-title">CUADRE DE CARTONES</h3>
+          </div>
           <div class="table-wrapper">
-            <table class="datos-table">
+            <table class="datos-table cuadre-table">
               <thead>
                 <tr>
-                  <th class="th-center th-num">N°</th>
-                  <th class="th-left">Rango</th>
-                  <th class="th-center">Registros</th>
-                  <th class="th-left">Total Cartones</th>
-                  <th class="th-right">Total Cartones Cierre</th>
-                  <th class="th-right">Total Partidas</th>
+                  <th class="th-left">Descripción</th>
+                  <th class="th-right">Valor Real</th>
+                  <th class="th-right">Valor Alt + K</th>
+                  <th class="th-center">Inicio</th>
+                  <th class="th-center">Final</th>
+                  <th class="th-right">Total Cartones</th>
+                  <th class="th-center">Total Partidas</th>
+                  <th class="th-right">Total Alt + K</th>
+                  <th class="th-right">Total Real</th>
                 </tr>
               </thead>
               <tbody>
-                {#if resumenPorRango.length === 0}
+                {#if cuadreCartones.length === 0}
                   <tr>
-                    <td colspan="6" class="td-empty">Aún no hay movimientos registrados en Sube y Baja.</td>
+                    <td colspan="9" class="td-empty">Aún no hay movimientos registrados en Sube y Baja.</td>
                   </tr>
                 {:else}
-                  {#each resumenPorRango as g, idx (g.rango)}
-                    <tr class="datos-row">
-                      <td class="td-center td-index">{idx + 1}</td>
-                      <td class="td-left td-bold">{g.rango}</td>
-                      <td class="td-center td-num">{g.registros}</td>
-                      <td class="td-left td-num">
-                        <div class="cartones-stack">
-                          <span class="td-accent-blue">{formatInt(g.totalCartones)}</span>
-                          {#if g.totalCartones > 0}
-                            <span class="series-sub">{formatSeriesLabel(g.totalCartones)}</span>
-                          {/if}
-                        </div>
+                  {#each cuadreCartones as item, idx (item.key)}
+                    <tr class="datos-row" class:cuadre-row-alt={idx % 2 === 1} class:cuadre-row-empty={item.registros === 0}>
+                      <td class="td-left td-bold">
+                        <span class="cuadre-desc-cell">
+                          <span class="cuadre-color-dot" style="background-color: {item.color};"></span>
+                          <span>{item.nombre}</span>
+                        </span>
                       </td>
+                      <td class="td-right td-num">{formatMoney(item.valorReal)}</td>
+                      <td class="td-right td-num td-muted-num">{formatMoney(item.valorAlka)}</td>
+                      <td class="td-center td-num">{item.inicio !== null ? formatInt(item.inicio) : '—'}</td>
+                      <td class="td-center td-num">{item.final !== null ? formatInt(item.final) : '—'}</td>
                       <td class="td-right td-num">
                         <div class="cartones-stack cartones-stack-right">
-                          <span class="td-accent-amber">{formatInt(g.totalCartonesCierre)}</span>
-                          {#if g.totalCartonesCierre > 0}
-                            <span class="series-sub">{formatSeriesLabel(g.totalCartonesCierre)}</span>
+                          <span class:td-accent-blue={item.totalCartones > 0}>{formatInt(item.totalCartones)}</span>
+                          {#if item.totalCartones > 0}
+                            <span class="series-sub">{formatSeriesLabel(item.totalCartones)}</span>
                           {/if}
                         </div>
                       </td>
-                      <td class="td-right td-num">
-                        <div class="cartones-stack cartones-stack-right">
-                          <span class="td-accent-green">{formatInt(g.totalPartidas)}</span>
-                          {#if g.totalPartidas > 0}
-                            <span class="series-sub">{formatSeriesLabel(g.totalPartidas)}</span>
-                          {/if}
-                        </div>
-                      </td>
+                      <td class="td-center td-num">{formatInt(item.registros)}</td>
+                      <td class="td-right td-num td-accent-indigo">{formatMoney(item.totalAltK)}</td>
+                      <td class="td-right td-num td-accent-green">{formatMoney(item.totalReal)}</td>
                     </tr>
                   {/each}
                 {/if}
               </tbody>
-              {#if resumenPorRango.length > 0}
+              {#if cuadreCartones.length > 0}
                 <tfoot>
                   <tr class="totals-row">
-                    <td colspan="2" class="td-left">TOTAL GENERAL</td>
-                    <td class="td-center td-num">{rows.length}</td>
-                    <td class="td-left td-num">
-                      <div class="cartones-stack">
-                        <span>{formatInt(totals.totalCartones)}</span>
-                        {#if totals.totalCartones > 0}
-                          <span class="series-sub">{formatSeriesLabel(totals.totalCartones)}</span>
-                        {/if}
-                      </div>
-                    </td>
+                    <td colspan="5" class="td-left cuadre-totals-label">TOTALES</td>
                     <td class="td-right td-num">
                       <div class="cartones-stack cartones-stack-right">
-                        <span class="td-accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
-                        {#if totals.totalCartonesCierre > 0}
-                          <span class="series-sub">{formatSeriesLabel(totals.totalCartonesCierre)}</span>
+                        <span>{formatInt(cuadreTotals.totalCartones)}</span>
+                        {#if cuadreTotals.totalCartones > 0}
+                          <span class="series-sub">{formatSeriesLabel(cuadreTotals.totalCartones)}</span>
                         {/if}
                       </div>
                     </td>
-                    <td class="td-right td-num">
-                      <div class="cartones-stack cartones-stack-right">
-                        <span>{formatInt(totals.totalPartidas)}</span>
-                        {#if totals.totalPartidas > 0}
-                          <span class="series-sub">{formatSeriesLabel(totals.totalPartidas)}</span>
-                        {/if}
-                      </div>
-                    </td>
+                    <td class="td-center td-num">{formatInt(cuadreTotals.registros)}</td>
+                    <td class="td-right td-num td-accent-indigo">{formatMoney(cuadreTotals.totalAltK)}</td>
+                    <td class="td-right td-num td-accent-green">{formatMoney(cuadreTotals.totalReal)}</td>
                   </tr>
                 </tfoot>
               {/if}
@@ -1953,16 +2078,61 @@
 
   .cierre-help-strip {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px 12px;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 13px;
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
     font-size: 11.5px;
     color: #475569;
+  }
+
+  .help-line {
+    line-height: 1.4;
+  }
+
+  .color-legend-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed #e2e8f0;
+  }
+
+  .color-legend-title {
+    font-weight: 700;
+    color: #334155;
+    white-space: nowrap;
+  }
+
+  .color-legend-items {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .color-legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px 2px 5px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    font-size: 11px;
+    font-weight: 600;
+    color: #1e293b;
+  }
+
+  .color-legend-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(15, 23, 42, 0.2);
+    flex-shrink: 0;
   }
 
   .card-table-datos {
@@ -2001,7 +2171,12 @@
   .th-center { text-align: center; }
   .th-left { text-align: left; }
   .th-right { text-align: right; }
-  .th-num { width: 52px; }
+  .th-num {
+    width: 58px;
+    min-width: 58px;
+    max-width: 58px;
+    box-sizing: border-box;
+  }
 
   .datos-row {
     border-bottom: 1px solid #f1f5f9;
@@ -2020,7 +2195,14 @@
   .td-left { text-align: left; padding: 9px 10px; }
   .td-right { text-align: right; padding: 9px 10px; }
 
-  .td-index { font-weight: 700; color: #64748b; }
+  .td-index {
+    font-weight: 700;
+    color: #64748b;
+    width: 58px;
+    min-width: 58px;
+    max-width: 58px;
+    box-sizing: border-box;
+  }
 
   .td-index.td-index-colored {
     color: #000000;
@@ -2321,60 +2503,77 @@
     color: #0f172a;
   }
 
-  .btn-num-del {
-    width: 26px;
-    height: 26px;
+  .td-footer-merged {
+    border-left: none !important;
+  }
+
+  .footer-delete-slot {
+    width: 176px;
+    min-width: 176px;
+    max-width: 176px;
+    flex: 0 0 176px;
+    padding: 6px 8px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-right: 1px solid #e2e8f0;
+  }
+
+  .btn-footer-del-last {
+    width: 100%;
+    padding: 6px 10px;
     border-radius: 6px;
     border: 1px solid #fecaca;
     background: #fef2f2;
     color: #dc2626;
-    font-size: 12px;
-    font-weight: 800;
-    line-height: 1;
-    padding: 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.2;
     cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    white-space: nowrap;
     transition: all 0.15s ease;
   }
 
-  .btn-num-del:hover {
+  .btn-footer-del-last:hover {
     background: #fee2e2;
     border-color: #f87171;
   }
 
-  .del-num-confirm {
+  .footer-del-confirm {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 5px;
+    width: 100%;
   }
 
-  .btn-num-ok,
-  .btn-num-no {
-    width: 22px;
-    height: 22px;
+  .footer-del-ask {
+    font-size: 11px;
+    font-weight: 800;
+    color: #b91c1c;
+    white-space: nowrap;
+  }
+
+  .btn-footer-del-ok,
+  .btn-footer-del-no {
+    padding: 4px 8px;
     border-radius: 5px;
     font-size: 11px;
     font-weight: 800;
-    line-height: 1;
-    padding: 0;
+    line-height: 1.1;
     cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
   }
 
-  .btn-num-ok {
+  .btn-footer-del-ok {
     border: 1px solid #dc2626;
     background: #dc2626;
     color: #ffffff;
   }
 
-  .btn-num-no {
+  .btn-footer-del-no {
     border: 1px solid #cbd5e1;
-    background: #f1f5f9;
+    background: #ffffff;
     color: #334155;
   }
 
@@ -2417,8 +2616,59 @@
   }
 
   .mc-value.accent-blue { color: #1d4ed8; }
-  .mc-value.accent-amber { color: #b45309; }
+  .mc-value.accent-indigo { color: #4338ca; }
   .mc-value.accent-green { color: #047857; }
+
+  .td-accent-indigo { color: #4338ca; }
+  .td-muted-num { color: #475569; font-weight: 600; }
+
+  .cuadre-header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .cuadre-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+  }
+
+  .cuadre-desc-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .cuadre-color-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(15, 23, 42, 0.22);
+    flex-shrink: 0;
+  }
+
+  .cuadre-row-alt {
+    background: #f8fafc;
+  }
+
+  .cuadre-row-empty {
+    opacity: 0.6;
+  }
+
+  .cuadre-totals-label {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: 0.4px;
+  }
 
   .state-card {
     background: #ffffff;
