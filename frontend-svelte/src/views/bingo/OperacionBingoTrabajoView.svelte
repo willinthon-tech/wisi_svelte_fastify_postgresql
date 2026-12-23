@@ -57,6 +57,45 @@
   let deletingInProgress = false;
   let inicioInputEl = null;
   let finInputEl = null;
+  let activeKeypadTarget = 'fin';
+
+  $: if (isInicioLocked && activeKeypadTarget === 'inicio') {
+    activeKeypadTarget = 'fin';
+  }
+
+  $: keypadDisabled =
+    savingForm ||
+    savingCierre ||
+    (!canAdd && !editingRowUuid) ||
+    (Boolean(editingRowUuid) && !canEdit);
+
+  function handleKeypadDigit(digit) {
+    if (keypadDisabled) return;
+    const target = activeKeypadTarget === 'inicio' && !isInicioLocked ? 'inicio' : 'fin';
+    if (target === 'inicio') {
+      const current = formInicio === null || formInicio === undefined ? '' : String(formInicio);
+      formInicio = current + String(digit);
+      if (inicioInputEl && !inicioInputEl.disabled) inicioInputEl.focus();
+    } else {
+      const current = formFin === null || formFin === undefined ? '' : String(formFin);
+      formFin = current + String(digit);
+      if (finInputEl && !finInputEl.disabled) finInputEl.focus();
+    }
+  }
+
+  function handleKeypadBackspace() {
+    if (keypadDisabled) return;
+    const target = activeKeypadTarget === 'inicio' && !isInicioLocked ? 'inicio' : 'fin';
+    if (target === 'inicio') {
+      const current = formInicio === null || formInicio === undefined ? '' : String(formInicio);
+      formInicio = current.slice(0, -1);
+      if (inicioInputEl && !inicioInputEl.disabled) inicioInputEl.focus();
+    } else {
+      const current = formFin === null || formFin === undefined ? '' : String(formFin);
+      formFin = current.slice(0, -1);
+      if (finInputEl && !finInputEl.disabled) finInputEl.focus();
+    }
+  }
 
   // Modal de edición rápida cronológica (para último global, último de cada valor e Inicio Editable)
   let quickEditModal = {
@@ -437,6 +476,7 @@
     if (!isInicioLocked || !isSelectedValorInicioEditable) return;
     if (!canAdd && !editingRowUuid) return;
     isInicioLocked = false;
+    activeKeypadTarget = 'inicio';
     await tick();
     if (inicioInputEl) {
       inicioInputEl.focus();
@@ -445,6 +485,7 @@
   }
 
   async function focusFinInput() {
+    activeKeypadTarget = 'fin';
     await tick();
     if (finInputEl && !finInputEl.disabled) {
       finInputEl.focus();
@@ -1308,6 +1349,7 @@
                       readonly={isInicioLocked}
                       placeholder="Ej. 1000"
                       bind:value={formInicio}
+                      on:focus={() => { if (!isInicioLocked) activeKeypadTarget = 'inicio'; }}
                       disabled={(isInicioLocked && !isSelectedValorInicioEditable) || savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
                     />
                   </div>
@@ -1323,6 +1365,7 @@
                     class="field-input"
                     placeholder="Ej. 1060"
                     bind:value={formFin}
+                    on:focus={() => (activeKeypadTarget = 'fin')}
                     disabled={savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
                   />
                 </div>
@@ -1336,6 +1379,52 @@
                   <span>Series: <b>{formatSeries(previewTotalCartones)}</b></span>
                 </div>
               {/if}
+            </div>
+
+            <!-- Botonera numérica rápida (3x3 + 0 y Borrar a la derecha) -->
+            <div class="form-section-box keypad-section-box" role="group" aria-label="Teclado numérico rápido">
+              <div class="keypad-layout">
+                <div class="keypad-digits-grid">
+                  {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as digit (digit)}
+                    <button
+                      type="button"
+                      class="keypad-btn"
+                      disabled={keypadDisabled}
+                      on:mousedown|preventDefault
+                      on:click={() => handleKeypadDigit(digit)}
+                    >
+                      {digit}
+                    </button>
+                  {/each}
+                </div>
+                <div class="keypad-side-col">
+                  <button
+                    type="button"
+                    class="keypad-btn keypad-btn-tall keypad-btn-zero"
+                    disabled={keypadDisabled}
+                    on:mousedown|preventDefault
+                    on:click={() => handleKeypadDigit(0)}
+                  >
+                    0
+                  </button>
+                  <button
+                    type="button"
+                    class="keypad-btn keypad-btn-tall keypad-btn-delete"
+                    title="Borrar último dígito"
+                    aria-label="Borrar último dígito"
+                    disabled={keypadDisabled}
+                    on:mousedown|preventDefault
+                    on:click={handleKeypadBackspace}
+                  >
+                    <svg class="keypad-del-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
+                      <line x1="18" y1="9" x2="12" y2="15" />
+                      <line x1="12" y1="9" x2="18" y2="15" />
+                    </svg>
+                    <span class="keypad-del-text">Borrar</span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <!-- Selector de Rango Bingo de esta sala (estilo radio-cards) -->
@@ -2431,6 +2520,108 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .keypad-section-box {
+    padding: 10px;
+  }
+
+  .keypad-layout {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .keypad-digits-grid {
+    grid-column: 1 / 4;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .keypad-side-col {
+    grid-column: 4 / 5;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .keypad-btn {
+    height: 42px;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 16px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease, box-shadow 0.12s ease;
+    padding: 0;
+  }
+
+  .keypad-btn:hover:not(:disabled) {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+  }
+
+  .keypad-btn:active:not(:disabled) {
+    transform: translateY(1px);
+    background: #dbeafe;
+    box-shadow: none;
+  }
+
+  .keypad-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .keypad-btn-tall {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+
+  .keypad-btn-zero {
+    font-size: 17px;
+  }
+
+  .keypad-btn-delete {
+    flex-direction: column;
+    gap: 2px;
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+  }
+
+  .keypad-btn-delete:hover:not(:disabled) {
+    background: #fee2e2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+  }
+
+  .keypad-btn-delete:active:not(:disabled) {
+    background: #fecaca;
+  }
+
+  .keypad-del-icon {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+
+  .keypad-del-text {
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: 0.2px;
   }
 
   .two-col-inputs {
