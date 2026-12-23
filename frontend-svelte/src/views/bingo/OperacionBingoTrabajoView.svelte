@@ -837,9 +837,10 @@
     }
   }
 
-  // Orden inverso para mostrar en tabla: la última partida sale arriba y la #1 abajo
+  // Orden cronológico en tabla: partida #1 arriba y la última partida abajo
   let displayRows = [];
-  $: displayRows = Array.isArray(rows) ? [...rows].reverse() : [];
+  $: displayRows = Array.isArray(rows) ? rows : [];
+  $: globalLastRow = Array.isArray(rows) && rows.length > 0 ? rows[rows.length - 1] : null;
 
   // Set con el UUID del último registro activo de cada valor_carton_uuid
   $: lastRowIdsByValor = (() => {
@@ -1457,6 +1458,117 @@
             </div>
           {/if}
 
+          {#if globalLastRow}
+            {@const lpNumber = rows.length}
+            {@const lpCartones = calcTotalCartones(globalLastRow)}
+            {@const lpCierre = calcTotalCartonesCierre(globalLastRow)}
+            {@const lpTotal = lpCartones + lpCierre}
+            {@const lpHasCierre = (globalLastRow.cierre_inicio !== null && globalLastRow.cierre_inicio !== undefined) || (globalLastRow.cierre_fin !== null && globalLastRow.cierre_fin !== undefined)}
+            {@const lpTime = formatTimeCaracas(globalLastRow.created_at)}
+            {@const lpColor = getRowValorColor(globalLastRow)}
+            {@const lpCanClick = canEdit || canDelete}
+            <div
+              class="last-partida-card"
+              class:last-partida-clickable={lpCanClick}
+              role="button"
+              tabindex="0"
+              title={lpCanClick ? `Clic para editar o eliminar la última partida (#${lpNumber})` : `Última partida (#${lpNumber})`}
+              on:click={() => lpCanClick && openQuickEditModal(globalLastRow, lpNumber, true)}
+              on:keydown={(e) => {
+                if (lpCanClick && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  openQuickEditModal(globalLastRow, lpNumber, true);
+                }
+              }}
+            >
+              <div class="last-partida-header">
+                <div class="last-partida-title-group">
+                  <span class="last-partida-label">Última Partida</span>
+                  {#if globalLastRow.valor_carton_nombre}
+                    <span class="last-partida-valor-chip">
+                      {#if lpColor}
+                        <span class="color-legend-dot" style="background-color: {lpColor};"></span>
+                      {/if}
+                      <span>{globalLastRow.valor_carton_nombre}</span>
+                    </span>
+                  {/if}
+                </div>
+                {#if lpCanClick}
+                  <span class="last-partida-edit-hint">Clic para editar</span>
+                {/if}
+              </div>
+
+              <div class="table-wrapper">
+                <table class="datos-table last-partida-table">
+                  <tbody>
+                    <tr class="datos-row last-partida-row">
+                      <td
+                        class="td-center td-index"
+                        class:td-index-colored={Boolean(lpColor)}
+                        style={lpColor ? `background-color: ${lpColor};` : ''}
+                      >
+                        <div class="num-time-stack">
+                          <span class="row-num-val">{lpNumber}</span>
+                          {#if lpTime}
+                            <span class="row-time-tiny">{lpTime}</span>
+                          {/if}
+                        </div>
+                      </td>
+                      <td class="td-inicios-group">
+                        <div class="inicios-combined-box">
+                          <div class="diag-cell diag-box-inline">
+                            <svg class="diag-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                              <line x1="0" y1="100" x2="100" y2="0" stroke="#cbd5e1" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+                            </svg>
+                            <span class="diag-top-left td-num">{formatInt(globalLastRow.inicio)}</span>
+                            <span class="diag-bottom-right td-num">{formatInt(globalLastRow.fin)}</span>
+                          </div>
+                          <div class="cartones-stack inicios-cartones-meta">
+                            <span class="td-num td-accent-blue">{formatInt(lpCartones)}</span>
+                            {#if lpCartones > 0}
+                              <span class="series-sub">{formatSeriesLabel(lpCartones)}</span>
+                            {/if}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="td-cierre-group">
+                        <div class="cierre-triple-box">
+                          <div class="diag-cell diag-box-inline">
+                            <svg class="diag-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                              <line x1="0" y1="100" x2="100" y2="0" stroke="#cbd5e1" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+                            </svg>
+                            {#if lpHasCierre && globalLastRow.cierre_inicio !== null && globalLastRow.cierre_inicio !== undefined}
+                              <span class="diag-top-left td-num">{formatInt(globalLastRow.cierre_inicio)}</span>
+                            {/if}
+                            {#if lpHasCierre && globalLastRow.cierre_fin !== null && globalLastRow.cierre_fin !== undefined}
+                              <span class="diag-bottom-right td-num">{formatInt(globalLastRow.cierre_fin)}</span>
+                            {/if}
+                          </div>
+                          <div class="cierre-meta-stack">
+                            <span class="cierre-total-badge" class:has-val={lpCierre > 0}>
+                              {formatInt(lpCierre)}
+                            </span>
+                            {#if lpCierre > 0}
+                              <span class="series-sub">{formatSeriesLabel(lpCierre)}</span>
+                            {/if}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="td-right td-num">
+                        <div class="cartones-stack cartones-stack-right">
+                          <span class="td-accent-green">{formatInt(lpTotal)}</span>
+                          {#if lpTotal > 0}
+                            <span class="series-sub">{formatSeriesLabel(lpTotal)}</span>
+                          {/if}
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {/if}
+
           <div class="card-table-datos">
             <div class="table-wrapper">
               <table class="datos-table">
@@ -1481,8 +1593,8 @@
                     </tr>
                   {:else}
                     {#each displayRows as row, visualIdx (row.uuid || row.id)}
-                      {@const rowNumber = displayRows.length - visualIdx}
-                      {@const isLast = visualIdx === 0}
+                      {@const rowNumber = visualIdx + 1}
+                      {@const isGlobalLast = visualIdx === displayRows.length - 1}
                       {@const rowId = String(row.uuid || row.id)}
                       {@const totalCartones = calcTotalCartones(row)}
                       {@const totalCierre = calcTotalCartonesCierre(row)}
@@ -1491,7 +1603,6 @@
                       {@const rowTime = formatTimeCaracas(row.created_at)}
                       {@const rowValorColor = getRowValorColor(row)}
                       {@const isLastOfValor = lastRowIdsByValor.has(rowId)}
-                      {@const isGlobalLast = isLast}
                       {@const isRowInicioEditable = isRowValorInicioEditable(row, allValoresCartones)}
                       {@const canClickQuickEdit = (isGlobalLast && (canEdit || canDelete)) || (!isGlobalLast && canEdit && (isLastOfValor || isRowInicioEditable))}
                       <tr class="datos-row" class:row-editing={editingRowUuid === rowId}>
@@ -2742,6 +2853,78 @@
     border-radius: 8px;
     overflow: hidden;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  }
+
+  /* Tarjeta destacada de Última Partida (1 clic para editar) */
+  .last-partida-card {
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .last-partida-card.last-partida-clickable {
+    cursor: pointer;
+  }
+
+  .last-partida-card.last-partida-clickable:hover {
+    border-color: #2563eb;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.14);
+  }
+
+  .last-partida-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .last-partida-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .last-partida-label {
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.45px;
+    color: #334155;
+  }
+
+  .last-partida-valor-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px 1px 5px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .last-partida-edit-hint {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #2563eb;
+    white-space: nowrap;
+  }
+
+  .last-partida-table .last-partida-row {
+    border-bottom: none;
+  }
+
+  .last-partida-card.last-partida-clickable:hover .last-partida-row {
+    background: #eff6ff;
   }
 
   .table-wrapper {
