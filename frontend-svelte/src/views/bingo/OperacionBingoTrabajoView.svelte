@@ -1674,7 +1674,7 @@
                 <span class="totals-top-label">Partidas</span>
                 <span class="totals-top-val">{rows.length}</span>
               </div>
-              <div class="totals-top-item">
+              <div class="totals-top-item totals-top-inicios">
                 <span class="totals-top-label">Inicios y Finales</span>
                 <div class="totals-top-val-row">
                   <span class="totals-top-val td-accent-blue">{formatInt(totals.totalCartones)}</span>
@@ -1683,7 +1683,7 @@
                   {/if}
                 </div>
               </div>
-              <div class="totals-top-item">
+              <div class="totals-top-item totals-top-cierre">
                 <span class="totals-top-label">Cierre</span>
                 <div class="totals-top-val-row">
                   <span class="totals-top-val td-accent-amber">{formatInt(totals.totalCartonesCierre)}</span>
@@ -3429,6 +3429,8 @@
     font-weight: 700;
     letter-spacing: 0.2px;
     white-space: nowrap;
+    background: #2b3544;
+    color: #ffffff;
   }
 
   .th-center { text-align: center; }
@@ -4554,33 +4556,42 @@
     .bingo-trabajo-container:not(.is-public-report) .totals-top-strip {
       flex-shrink: 0;
       display: grid;
-      grid-template-columns: auto auto repeat(3, minmax(0, 1fr));
-      padding: 6px 8px;
-      gap: 6px;
+      grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+      padding: 7px 10px;
+      gap: 6px 10px;
       align-items: center;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .btn-sort-order {
-      min-width: 34px;
+      grid-column: 1;
+      grid-row: 1;
+      min-width: 38px;
       height: 36px;
-      padding: 3px 4px;
+      padding: 3px 5px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .totals-top-item {
-      padding-left: 6px;
-      border-left: 1px solid #e2e8f0;
+      padding-left: 0;
+      border-left: none;
       align-items: flex-start;
       text-align: left;
+      min-width: 0;
+      overflow: hidden;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-partidas {
-      min-width: 40px;
-      padding-left: 6px;
-      padding-right: 2px;
-      align-items: center;
+      grid-column: 2;
+      grid-row: 1;
+      min-width: 0;
+      padding-left: 8px;
+      padding-right: 0;
+      border-left: 1px solid #e2e8f0;
+      align-items: flex-start;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-final {
+      grid-column: 3;
+      grid-row: 1;
       align-items: flex-end;
       text-align: right;
     }
@@ -4589,17 +4600,44 @@
       align-items: flex-end;
     }
 
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-inicios {
+      grid-column: 1 / 3;
+      grid-row: 2;
+      border-top: 1px solid #f1f5f9;
+      padding-top: 5px;
+      align-items: flex-start;
+      text-align: left;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-cierre {
+      grid-column: 3;
+      grid-row: 2;
+      border-top: 1px solid #f1f5f9;
+      padding-top: 5px;
+      align-items: flex-end;
+      text-align: right;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-cierre .totals-top-val-row {
+      align-items: flex-end;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-val-row {
+      max-width: 100%;
+      overflow: hidden;
+    }
+
     .bingo-trabajo-container:not(.is-public-report) .totals-top-label {
-      font-size: 8.5px;
-      letter-spacing: 0.1px;
+      font-size: 9px;
+      letter-spacing: 0.2px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .totals-top-val {
-      font-size: 12.5px;
+      font-size: 13px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .totals-top-strip .series-sub {
-      font-size: 9px;
+      font-size: 9.5px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -4642,12 +4680,30 @@
       -webkit-overflow-scrolling: touch;
     }
 
+    .bingo-trabajo-container:not(.is-public-report) .right-column .datos-table {
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .right-column .datos-table tbody td {
+      border-bottom: 1px solid #f1f5f9;
+    }
+
     .bingo-trabajo-container:not(.is-public-report) .datos-table thead th {
       position: sticky;
       top: 0;
-      z-index: 3;
+      z-index: 5;
+      background: #2b3544;
+      color: #ffffff;
       padding: 8px 6px;
       font-size: 11px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .th-num {
+      width: 44px;
+      min-width: 44px;
+      max-width: 44px;
+      padding: 8px 2px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .td-index {
