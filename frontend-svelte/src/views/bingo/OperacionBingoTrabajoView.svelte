@@ -58,12 +58,13 @@
   let inicioInputEl = null;
   let finInputEl = null;
 
-  // Modal de edición rápida cronológica (para el último registro de cada valor que no sea el último global)
+  // Modal de edición rápida cronológica (para último global, último de cada valor e Inicio Editable)
   let quickEditModal = {
     open: false,
     row: null,
     rowId: '',
     rowNumber: 0,
+    isGlobalLast: false,
     valorNombre: '',
     valorColor: '#3b82f6',
     rangoNombre: '',
@@ -73,7 +74,8 @@
     cierreFin: '',
     inicioEditable: true,
     prevSameValorInfo: null,
-    saving: false
+    saving: false,
+    deleting: false
   };
   let quickEditFinEl = null;
 
@@ -563,18 +565,7 @@
     }
   }
 
-  async function handleDeleteGlobalLastDirect(rowId) {
-    if (!canDelete || deletingInProgress || !rowId) return;
-    deletingInProgress = true;
-    try {
-      await confirmDeleteRow(rowId);
-      await focusFinInput();
-    } finally {
-      deletingInProgress = false;
-    }
-  }
-
-  // --- MODAL DE EDICIÓN RÁPIDA CRONOLÓGICA (ÚLTIMO DE CADA VALOR) ---
+  // --- MODAL DE EDICIÓN RÁPIDA CRONOLÓGICA ---
   $: qeInicioNum = String(quickEditModal.inicio).trim() !== '' ? Math.trunc(Number(quickEditModal.inicio)) : NaN;
   $: qeFinNum = String(quickEditModal.fin).trim() !== '' ? Math.trunc(Number(quickEditModal.fin)) : NaN;
   $: qeHasInicioFin = !Number.isNaN(qeInicioNum) && !Number.isNaN(qeFinNum);
@@ -591,8 +582,9 @@
   $: qeTotalCierre = qeHasCierreInput && !qeCierreInvalid ? ((qeCierreFinNum - qeCierreInicioNum) + 1) : 0;
   $: qeTotalPartida = qeTotalCartones + qeTotalCierre;
 
-  async function openQuickEditModal(row, rowNumber) {
-    if (!canEdit || !row) return;
+  async function openQuickEditModal(row, rowNumber, isGlobalLast = false) {
+    if (!row) return;
+    if (!canEdit && !(isGlobalLast && canDelete)) return;
     const rowId = String(row.uuid || row.id || '');
     const rawVid = String(row.valor_carton_uuid || '').trim();
     const matchedValor = rawVid
@@ -637,6 +629,7 @@
       row,
       rowId,
       rowNumber,
+      isGlobalLast: Boolean(isGlobalLast),
       valorNombre: row.valor_carton_nombre || matchedValor?.nombre || 'Sin Valor',
       valorColor: getRowValorColor(row) || '#3b82f6',
       rangoNombre: row.rango_nombre || matchedRango?.nombre || '',
@@ -646,19 +639,51 @@
       cierreFin: hasCF ? String(row.cierre_fin) : '',
       inicioEditable: canEditInicio,
       prevSameValorInfo,
-      saving: false
+      saving: false,
+      deleting: false
     };
 
     await tick();
-    if (quickEditFinEl) {
+    if (quickEditFinEl && canEdit) {
       quickEditFinEl.focus();
       quickEditFinEl.select();
     }
   }
 
   function closeQuickEditModal() {
-    if (quickEditModal.saving) return;
-    quickEditModal = { ...quickEditModal, open: false, row: null, rowId: '' };
+    if (quickEditModal.saving || quickEditModal.deleting) return;
+    quickEditModal = { ...quickEditModal, open: false, row: null, rowId: '', isGlobalLast: false };
+  }
+
+  async function deleteQuickEditRow() {
+    if (!quickEditModal.open || !quickEditModal.isGlobalLast || !quickEditModal.rowId) return;
+    if (!canDelete || quickEditModal.saving || quickEditModal.deleting) return;
+
+    quickEditModal = { ...quickEditModal, deleting: true };
+    let deletedOk = false;
+    try {
+      const res = await fetch(
+        toBackendUrl(`/api/master/libros-bingo/${libroBingoId}/sube-y-baja/${quickEditModal.rowId}`),
+        { method: 'DELETE' }
+      );
+      const json = await parseJsonSafe(res);
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.error || json?.message || 'Error al eliminar registro');
+      }
+      triggerToast(`Partida #${quickEditModal.rowNumber} eliminada`, 'success');
+      if (editingRowUuid === quickEditModal.rowId) cancelEditRow();
+      await loadSubeYBajaRows(libroBingoId, true);
+      deletedOk = true;
+    } catch (err) {
+      triggerToast(err.message || 'Error al eliminar registro', 'error');
+    } finally {
+      quickEditModal = { ...quickEditModal, deleting: false };
+    }
+
+    if (deletedOk) {
+      closeQuickEditModal();
+      await focusFinInput();
+    }
   }
 
   function handleQuickEditWindowKeydown(e) {
@@ -1468,40 +1493,22 @@
                       {@const isLastOfValor = lastRowIdsByValor.has(rowId)}
                       {@const isGlobalLast = isLast}
                       {@const isRowInicioEditable = isRowValorInicioEditable(row, allValoresCartones)}
-                      {@const canClickGlobalDelete = isGlobalLast && canDelete}
-                      {@const canClickQuickEdit = !isGlobalLast && canEdit && (isLastOfValor || isRowInicioEditable)}
+                      {@const canClickQuickEdit = (isGlobalLast && (canEdit || canDelete)) || (!isGlobalLast && canEdit && (isLastOfValor || isRowInicioEditable))}
                       <tr class="datos-row" class:row-editing={editingRowUuid === rowId}>
                         <td
                           class="td-center td-index"
                           class:td-index-colored={Boolean(rowValorColor)}
                           class:td-index-last-valor={isLastOfValor}
-                          class:td-index-clickable={canClickGlobalDelete || canClickQuickEdit}
-                          class:td-index-global-delete={canClickGlobalDelete}
+                          class:td-index-clickable={canClickQuickEdit}
                           class:td-index-quick-edit={canClickQuickEdit}
-                          class:td-index-busy={isGlobalLast && deletingInProgress}
                           style={rowValorColor ? `background-color: ${rowValorColor};` : ''}
                         >
-                          {#if canClickGlobalDelete}
+                          {#if canClickQuickEdit}
                             <button
                               type="button"
                               class="index-cell-btn"
-                              disabled={deletingInProgress}
-                              title="Clic para eliminar directamente la última partida (#{rowNumber})"
-                              on:click={() => handleDeleteGlobalLastDirect(rowId)}
-                            >
-                              <span class="num-time-stack">
-                                <span class="row-num-val">{rowNumber}</span>
-                                {#if rowTime}
-                                  <span class="row-time-tiny">{rowTime}</span>
-                                {/if}
-                              </span>
-                            </button>
-                          {:else if canClickQuickEdit}
-                            <button
-                              type="button"
-                              class="index-cell-btn"
-                              title="Clic para edición rápida — {row.valor_carton_nombre || 'Valor'} (#{rowNumber})"
-                              on:click={() => openQuickEditModal(row, rowNumber)}
+                              title="Clic para editar {isGlobalLast ? 'o eliminar ' : ''}— {row.valor_carton_nombre || 'Valor'} (#{rowNumber})"
+                              on:click={() => openQuickEditModal(row, rowNumber, isGlobalLast)}
                             >
                               <span class="num-time-stack">
                                 <span class="row-num-val">{rowNumber}</span>
@@ -1940,21 +1947,37 @@
         </div>
 
         <div class="qe-modal-footer">
-          <button
-            type="button"
-            class="qe-btn-cancel"
-            disabled={quickEditModal.saving}
-            on:click={closeQuickEditModal}
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            class="qe-btn-save"
-            disabled={quickEditModal.saving || qeRangeInvalid || qeCierreInvalid || !qeHasInicioFin}
-          >
-            {quickEditModal.saving ? 'Guardando...' : 'Guardar cambios'}
-          </button>
+          <div class="qe-footer-left">
+            {#if quickEditModal.isGlobalLast && canDelete}
+              <button
+                type="button"
+                class="qe-btn-delete"
+                disabled={quickEditModal.saving || quickEditModal.deleting}
+                on:click={deleteQuickEditRow}
+              >
+                {quickEditModal.deleting ? 'Eliminando...' : 'Eliminar'}
+              </button>
+            {/if}
+          </div>
+          <div class="qe-footer-right">
+            <button
+              type="button"
+              class="qe-btn-cancel"
+              disabled={quickEditModal.saving || quickEditModal.deleting}
+              on:click={closeQuickEditModal}
+            >
+              Cancelar
+            </button>
+            {#if canEdit}
+              <button
+                type="submit"
+                class="qe-btn-save"
+                disabled={quickEditModal.saving || quickEditModal.deleting || qeRangeInvalid || qeCierreInvalid || !qeHasInicioFin}
+              >
+                {quickEditModal.saving ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            {/if}
+          </div>
         </div>
       </form>
     </div>
@@ -2827,15 +2850,6 @@
     filter: brightness(0.92);
   }
 
-  .td-index-global-delete .index-cell-btn:hover {
-    background: rgba(220, 38, 38, 0.18);
-  }
-
-  .td-index-busy {
-    opacity: 0.55;
-    pointer-events: none;
-  }
-
   /* Modal de Edición Rápida Cronológica */
   .qe-modal-backdrop {
     position: fixed;
@@ -3166,9 +3180,38 @@
   .qe-modal-footer {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
     gap: 10px;
     padding-top: 4px;
+  }
+
+  .qe-footer-left,
+  .qe-footer-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .qe-btn-delete {
+    padding: 9px 16px;
+    border-radius: 8px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .qe-btn-delete:hover:not(:disabled) {
+    background: #fee2e2;
+    border-color: #f87171;
+  }
+
+  .qe-btn-delete:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .qe-btn-cancel {
