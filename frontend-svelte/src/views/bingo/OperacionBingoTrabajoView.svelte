@@ -64,6 +64,32 @@
   let mobileTableSectionEl = null;
   let mobileMediaQuery = null;
 
+  // Aviso temporal inline dentro de la barra de estado (evita toasts flotantes encima de los botones)
+  let formStatusNotice = null;
+  let formStatusNoticeTimer = null;
+
+  function clearFormStatusNotice() {
+    if (formStatusNoticeTimer) {
+      clearTimeout(formStatusNoticeTimer);
+      formStatusNoticeTimer = null;
+    }
+    if (formStatusNotice) formStatusNotice = null;
+  }
+
+  function showFormStatusNotice(text, type = 'info', duration = 2600) {
+    if (formStatusNoticeTimer) {
+      clearTimeout(formStatusNoticeTimer);
+      formStatusNoticeTimer = null;
+    }
+    formStatusNotice = { text: String(text || ''), type };
+    if (duration > 0) {
+      formStatusNoticeTimer = setTimeout(() => {
+        formStatusNotice = null;
+        formStatusNoticeTimer = null;
+      }, duration);
+    }
+  }
+
   function syncMobileViewport(e) {
     isMobileViewport = Boolean(e?.matches);
   }
@@ -109,6 +135,7 @@
 
   function handleKeypadDigit(digit) {
     if (keypadDisabled) return;
+    clearFormStatusNotice();
     const target = activeKeypadTarget === 'inicio' && !isInicioLocked ? 'inicio' : 'fin';
     if (target === 'inicio') {
       const current = formInicio === null || formInicio === undefined ? '' : String(formInicio);
@@ -123,6 +150,7 @@
 
   function handleKeypadBackspace() {
     if (keypadDisabled) return;
+    clearFormStatusNotice();
     const target = activeKeypadTarget === 'inicio' && !isInicioLocked ? 'inicio' : 'fin';
     if (target === 'inicio') {
       const current = formInicio === null || formInicio === undefined ? '' : String(formInicio);
@@ -473,6 +501,7 @@
 
   function handleValorChange(event) {
     const newVal = String(event.currentTarget.value || '');
+    clearFormStatusNotice();
     formValorUuid = newVal;
     routeValorUuid = newVal;
     isValorLocked = true;
@@ -539,33 +568,36 @@
   async function handleSubmitForm() {
     if (!libroBingoId) return;
     if (editingRowUuid && !canEdit) {
-      triggerToast('No tienes permiso para editar registros', 'warning');
+      showFormStatusNotice('Sin permiso para editar', 'warning', 2600);
       return;
     }
     if (!editingRowUuid && !canAdd) {
-      triggerToast('No tienes permiso para agregar registros', 'warning');
+      showFormStatusNotice('Sin permiso para agregar', 'warning', 2600);
       return;
     }
 
     if (String(formInicio).trim() === '' || String(formFin).trim() === '') {
-      triggerToast('Debe completar los campos Inicio y Fin', 'warning');
+      showFormStatusNotice('Complete los campos Inicio y Fin', 'warning', 2600);
       return;
     }
 
     const iniNum = Math.trunc(Number(formInicio));
     const finNum = Math.trunc(Number(formFin));
     if (Number.isNaN(iniNum) || Number.isNaN(finNum)) {
-      triggerToast('Inicio y Fin deben ser números válidos', 'warning');
+      showFormStatusNotice('Inicio y Fin deben ser números válidos', 'warning', 2600);
       return;
     }
     if (iniNum > finNum) {
-      triggerToast('Inicio no puede ser mayor a Fin', 'error');
+      showFormStatusNotice('Inicio no puede ser mayor a Fin', 'error', 2800);
       return;
     }
     if (rangosSala.length > 0 && !formRangoUuid) {
-      triggerToast('Debe seleccionar un rango de bingo', 'warning');
+      showFormStatusNotice('Seleccione un rango de bingo', 'warning', 2600);
       return;
     }
+
+    const wasEditing = Boolean(editingRowUuid);
+    const nextRowNum = rows.length + 1;
 
     savingForm = true;
     let savedOk = false;
@@ -590,13 +622,17 @@
         throw new Error(json?.error || 'Error al guardar registro');
       }
 
-      triggerToast(editingRowUuid ? 'Registro actualizado' : 'Registro guardado', 'success');
       editingRowUuid = null;
       formFin = '';
       await loadSubeYBajaRows(libroBingoId, true);
+      showFormStatusNotice(
+        wasEditing ? '✓ Registro actualizado' : `✓ Registro #${nextRowNum} guardado (${formatInt((finNum - iniNum) + 1)} cart.)`,
+        'success',
+        2600
+      );
       savedOk = true;
     } catch (err) {
-      triggerToast(err.message || 'Error al guardar registro', 'error');
+      showFormStatusNotice(err.message || 'Error al guardar registro', 'error', 3200);
     } finally {
       savingForm = false;
     }
@@ -864,7 +900,7 @@
   async function handleSubmitCierreFromForm() {
     if (!libroBingoId || !cierreTargetInfo || savingCierre || savingForm) return;
     if (!canEdit) {
-      triggerToast('No tienes permiso para definir el cierre', 'warning');
+      showFormStatusNotice('Sin permiso para definir el cierre', 'warning', 2600);
       return;
     }
 
@@ -875,11 +911,11 @@
     // Si FIN está vacío, Cierre Fin toma el mismo valor de Cierre Inicio (1 cartón)
     const cfNum = rawFin === '' ? cierreInicio : Math.trunc(Number(rawFin));
     if (Number.isNaN(cfNum)) {
-      triggerToast('Fin debe ser un número válido para el cierre', 'warning');
+      showFormStatusNotice('Fin debe ser un número válido', 'warning', 2600);
       return;
     }
     if (cfNum < cierreInicio) {
-      triggerToast(`El cierre no puede ser menor a ${formatInt(cierreInicio)}`, 'error');
+      showFormStatusNotice(`Cierre no puede ser menor a ${formatInt(cierreInicio)}`, 'error', 2800);
       return;
     }
 
@@ -902,12 +938,16 @@
         throw new Error(json?.error || 'Error guardando cierre');
       }
 
-      triggerToast(`Cierre de partida #${rowNumber} guardado`, 'success');
       formFin = '';
       await loadSubeYBajaRows(libroBingoId, true);
+      showFormStatusNotice(
+        `✓ Cierre #${rowNumber} guardado (${formatInt((cfNum - cierreInicio) + 1)} cart.)`,
+        'success',
+        2600
+      );
       savedOk = true;
     } catch (err) {
-      triggerToast(err.message || 'Error al guardar cierre', 'error');
+      showFormStatusNotice(err.message || 'Error al guardar cierre', 'error', 3200);
     } finally {
       savingCierre = false;
     }
@@ -1170,6 +1210,7 @@
   });
 
   onDestroy(() => {
+    clearFormStatusNotice();
     if (mobileMediaQuery) {
       if (mobileMediaQuery.removeEventListener) {
         mobileMediaQuery.removeEventListener('change', syncMobileViewport);
@@ -1393,7 +1434,12 @@
                         : ''}
                   >
                     {#if isInicioLocked && isSelectedValorInicioEditable}
-                      <span class="inicio-lock-icon" aria-hidden="true">🔒</span>
+                      <span class="inicio-lock-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="4" y="11" width="16" height="10" rx="2" />
+                          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                        </svg>
+                      </span>
                     {/if}
                     <input
                       bind:this={inicioInputEl}
@@ -1409,6 +1455,7 @@
                       readonly={isInicioLocked || isMobileViewport}
                       placeholder="Ej. 1000"
                       bind:value={formInicio}
+                      on:input={clearFormStatusNotice}
                       on:click={handleInicioInputClick}
                       on:focus={() => { if (!isInicioLocked) activeKeypadTarget = 'inicio'; }}
                       disabled={(isInicioLocked && !isSelectedValorInicioEditable) || savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
@@ -1429,6 +1476,7 @@
                     readonly={isMobileViewport}
                     placeholder="Ej. 1060"
                     bind:value={formFin}
+                    on:input={clearFormStatusNotice}
                     on:click={handleFinInputClick}
                     on:focus={() => (activeKeypadTarget = 'fin')}
                     disabled={savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
@@ -1438,10 +1486,17 @@
 
               <div
                 class="range-status-slot"
-                class:is-error={isFormRangeInvalid}
-                class:is-valid={!isFormRangeInvalid && previewTotalCartones !== null}
+                class:is-notice={Boolean(formStatusNotice)}
+                class:is-notice-success={formStatusNotice?.type === 'success'}
+                class:is-notice-warning={formStatusNotice?.type === 'warning'}
+                class:is-notice-error={formStatusNotice?.type === 'error'}
+                class:is-notice-info={formStatusNotice?.type === 'info'}
+                class:is-error={!formStatusNotice && isFormRangeInvalid}
+                class:is-valid={!formStatusNotice && !isFormRangeInvalid && previewTotalCartones !== null}
               >
-                {#if isFormRangeInvalid}
+                {#if formStatusNotice}
+                  <span class="range-status-notice-text">{formStatusNotice.text}</span>
+                {:else if isFormRangeInvalid}
                   <span class="range-status-error-text">Inicio no puede ser mayor a Fin.</span>
                 {:else if previewTotalCartones !== null}
                   <span class="range-status-metric">Cartones: <b>{formatInt(previewTotalCartones)}</b></span>
@@ -2751,13 +2806,20 @@
     width: 100%;
     padding: 9px 11px;
     border: 1px solid #cbd5e1;
-    border-radius: 6px;
+    border-radius: 7px;
     background: #ffffff;
     color: #0f172a;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 700;
     box-sizing: border-box;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    -moz-appearance: textfield;
+  }
+
+  .field-input::-webkit-outer-spin-button,
+  .field-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
 
   .field-input:focus {
@@ -2769,21 +2831,34 @@
   .inicio-input-wrap {
     position: relative;
     width: 100%;
+    display: flex;
+    align-items: center;
   }
 
   .inicio-lock-icon {
     position: absolute;
-    left: 9px;
+    right: 9px;
     top: 50%;
     transform: translateY(-50%);
-    font-size: 12px;
-    line-height: 1;
+    width: 15px;
+    height: 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #64748b;
     pointer-events: none;
     user-select: none;
+    z-index: 2;
+  }
+
+  .inicio-lock-icon svg {
+    width: 14px;
+    height: 14px;
+    display: block;
   }
 
   .field-input.has-lock-icon {
-    padding-left: 28px;
+    padding-right: 32px;
   }
 
   .field-input.field-locked {
@@ -2945,13 +3020,39 @@
     border-color: #bfdbfe;
   }
 
-  .range-status-slot.is-error {
+  .range-status-slot.is-error,
+  .range-status-slot.is-notice-error {
     color: #dc2626;
     background: #fef2f2;
     border-color: #fecaca;
     font-weight: 700;
   }
 
+  .range-status-slot.is-notice {
+    justify-content: center;
+    text-align: center;
+    font-weight: 700;
+  }
+
+  .range-status-slot.is-notice-success {
+    color: #15803d;
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+  }
+
+  .range-status-slot.is-notice-warning {
+    color: #b45309;
+    background: #fffbeb;
+    border-color: #fde68a;
+  }
+
+  .range-status-slot.is-notice-info {
+    color: #1d4ed8;
+    background: #eff6ff;
+    border-color: #bfdbfe;
+  }
+
+  .range-status-notice-text,
   .range-status-error-text {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2986,13 +3087,14 @@
 
   .form-actions {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: 8px;
   }
 
   .btn-primary-save {
-    flex: 1;
-    padding: 10px 16px;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 10px 14px;
     border: none;
     border-radius: 8px;
     background: #2563eb;
@@ -3002,6 +3104,7 @@
     cursor: pointer;
     box-shadow: 0 3px 6px rgba(37, 99, 235, 0.22);
     transition: background 0.15s ease;
+    white-space: nowrap;
   }
 
   .btn-primary-save:hover:not(:disabled) {
@@ -3014,7 +3117,8 @@
   }
 
   .btn-cierre-dark {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     padding: 10px 14px;
     border: none;
     border-radius: 8px;
@@ -4265,17 +4369,28 @@
     }
 
     .bingo-trabajo-container:not(.is-public-report) .field-input {
-      padding: 8px 10px;
+      padding: 8px 11px;
       font-size: 16px;
       font-weight: 800;
       touch-action: manipulation;
     }
 
+    .bingo-trabajo-container:not(.is-public-report) .field-input.has-lock-icon {
+      padding-right: 34px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .inicio-lock-icon {
+      right: 10px;
+      width: 16px;
+      height: 16px;
+    }
+
     .bingo-trabajo-container:not(.is-public-report) .range-status-slot {
-      height: 30px;
-      min-height: 30px;
-      max-height: 30px;
+      height: 32px;
+      min-height: 32px;
+      max-height: 32px;
       font-size: 11.5px;
+      padding: 0 10px;
     }
 
     /* Botonera crece proporcionalmente para llenar la pantalla de forma cómoda */
