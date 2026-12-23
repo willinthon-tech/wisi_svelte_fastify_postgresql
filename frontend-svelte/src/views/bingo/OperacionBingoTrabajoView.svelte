@@ -1371,14 +1371,21 @@
                 </div>
               </div>
 
-              {#if isFormRangeInvalid}
-                <div class="inline-error">Inicio no puede ser mayor a Fin.</div>
-              {:else if previewTotalCartones !== null}
-                <div class="calc-preview-row">
-                  <span>Total Cartones: <b>{formatInt(previewTotalCartones)}</b></span>
-                  <span>Series: <b>{formatSeries(previewTotalCartones)}</b></span>
-                </div>
-              {/if}
+              <div
+                class="range-status-slot"
+                class:is-error={isFormRangeInvalid}
+                class:is-valid={!isFormRangeInvalid && previewTotalCartones !== null}
+              >
+                {#if isFormRangeInvalid}
+                  <span class="range-status-error-text">Inicio no puede ser mayor a Fin.</span>
+                {:else if previewTotalCartones !== null}
+                  <span class="range-status-metric">Cartones: <b>{formatInt(previewTotalCartones)}</b></span>
+                  <span class="range-status-metric range-status-series">Series: <b>{formatSeries(previewTotalCartones)}</b></span>
+                {:else}
+                  <span class="range-status-metric is-muted">Cartones: <b>0</b></span>
+                  <span class="range-status-metric is-muted">Series: <b>0</b></span>
+                {/if}
+              </div>
             </div>
 
             <!-- Botonera numérica rápida (3x3 + 0 y Borrar a la derecha) -->
@@ -2815,27 +2822,59 @@
     white-space: nowrap;
   }
 
-  .inline-error {
-    font-size: 12px;
-    font-weight: 700;
-    color: #dc2626;
-    background: #fef2f2;
-    border: 1px solid #fecaca;
-    border-radius: 6px;
-    padding: 6px 10px;
-  }
-
-  .calc-preview-row {
+  .range-status-slot {
+    height: 34px;
+    min-height: 34px;
+    max-height: 34px;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
     font-size: 12px;
+    line-height: 1;
+    color: #64748b;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .range-status-slot.is-valid {
     color: #334155;
     background: #eff6ff;
-    border: 1px solid #bfdbfe;
-    border-radius: 6px;
-    padding: 6px 10px;
+    border-color: #bfdbfe;
+  }
+
+  .range-status-slot.is-error {
+    color: #dc2626;
+    background: #fef2f2;
+    border-color: #fecaca;
+    font-weight: 700;
+  }
+
+  .range-status-error-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .range-status-metric {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .range-status-series {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .range-status-metric.is-muted {
+    color: #94a3b8;
   }
 
   .no-rangos-hint {
