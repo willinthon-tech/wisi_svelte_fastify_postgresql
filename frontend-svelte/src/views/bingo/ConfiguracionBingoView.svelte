@@ -239,10 +239,9 @@
     return String(cleaned);
   }
 
-  function formatPrecioOptionLabel(p, dec = decimalesVisuales, cps = cartonesPorSerie) {
+  function formatPrecioOptionLabel(p, dec = decimalesVisuales) {
     if (!p) return "—";
-    const vis = formatMoney(p.precio, dec);
-    return `${vis} (Serie ${cps}: ${formatSerieFromCarton(p.precio, cps)})`;
+    return formatMoney(p.precio, dec);
   }
 
   function getInitialChar(name) {
@@ -1189,7 +1188,7 @@
                       <option value="">Seleccionar...</option>
                       {#each precios as p (p.uuid || p.id)}
                         <option value={String(p.uuid || p.id)}>
-                          {formatPrecioOptionLabel(p, decimalesVisuales, cartonesPorSerie)}
+                          {formatPrecioOptionLabel(p, decimalesVisuales)}
                         </option>
                       {/each}
                     </select>
@@ -1202,10 +1201,10 @@
                       bind:value={valorPrecioAlkaUuid}
                       disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
                     >
-                      <option value="">{formatMoney(0, decimalesVisuales)} (Sin Alt + K)</option>
+                      <option value="">Seleccionar...</option>
                       {#each precios as p (p.uuid || p.id)}
                         <option value={String(p.uuid || p.id)}>
-                          {formatPrecioOptionLabel(p, decimalesVisuales, cartonesPorSerie)}
+                          {formatPrecioOptionLabel(p, decimalesVisuales)}
                         </option>
                       {/each}
                     </select>
