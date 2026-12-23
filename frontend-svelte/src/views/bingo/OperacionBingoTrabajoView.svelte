@@ -1275,7 +1275,7 @@
           on:click={() => navigateToRoute('bingo/operacion')}
         >
           <span class="icon">‹</span>
-          <span>Volver a Operacion</span>
+          <span>Volver<span class="btn-back-extra"> a Operacion</span></span>
         </button>
       {/if}
     </div>
@@ -4260,30 +4260,45 @@
       white-space: nowrap;
     }
 
+    .bingo-trabajo-container:not(.is-public-report) .btn-back-extra {
+      display: none;
+    }
+
     .bingo-trabajo-container:not(.is-public-report) .subvistas-tabs-wrapper {
       flex-shrink: 0;
+      flex-direction: column;
+      align-items: stretch;
       border-radius: 0;
       border-left: none;
       border-right: none;
       border-top: none;
-      padding: 5px 10px;
-      gap: 8px;
+      padding: 6px 10px;
+      gap: 6px;
       box-shadow: none;
       background: #ffffff;
+      overflow: visible;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .subvistas-tabs {
-      flex: 1;
+      width: 100%;
+      flex: none;
       min-width: 0;
       gap: 6px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .subvista-tab-btn {
-      flex: 1;
+      flex: 1 1 0;
       min-width: 0;
       flex-direction: row;
       gap: 6px;
       padding: 7px 10px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .resumen-bar-actions {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .tab-label {
@@ -4296,8 +4311,9 @@
     }
 
     .bingo-trabajo-container:not(.is-public-report) .btn-resumen-action {
-      padding: 7px 10px;
-      font-size: 12px;
+      width: 100%;
+      padding: 8px 10px;
+      font-size: 12.5px;
     }
 
     /* Contenedor Scroll-Snap 100% alto restante para Sube y Baja */
@@ -4393,46 +4409,56 @@
       padding: 0 10px;
     }
 
-    /* Botonera crece proporcionalmente para llenar la pantalla de forma cómoda */
+    /* Botonera se adapta exactamente al espacio restante sin salirse de su caja */
     .bingo-trabajo-container:not(.is-public-report) .keypad-section-box {
-      flex: 1;
-      min-height: 150px;
-      padding: 8px;
+      flex: 1 1 0;
+      min-height: 0;
+      padding: 7px;
       display: flex;
       flex-direction: column;
+      overflow: hidden;
+      box-sizing: border-box;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .keypad-layout {
-      flex: 1;
+      flex: 1 1 0;
+      min-height: 0;
       height: 100%;
-      gap: 8px;
+      gap: 6px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .keypad-digits-grid {
+      min-height: 0;
       height: 100%;
-      grid-template-rows: repeat(3, 1fr);
-      gap: 8px;
+      grid-template-rows: repeat(3, minmax(0, 1fr));
+      gap: 6px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .keypad-side-col {
+      min-height: 0;
       height: 100%;
-      gap: 8px;
+      gap: 6px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .keypad-btn {
       height: 100%;
-      min-height: 44px;
-      font-size: 21px;
-      border-radius: 10px;
+      min-height: 0;
+      font-size: 19px;
+      border-radius: 9px;
       touch-action: manipulation;
     }
 
+    .bingo-trabajo-container:not(.is-public-report) .keypad-btn-tall {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+
     .bingo-trabajo-container:not(.is-public-report) .keypad-btn-zero {
-      font-size: 22px;
+      font-size: 20px;
     }
 
     .bingo-trabajo-container:not(.is-public-report) .keypad-del-text {
-      font-size: 14px;
+      font-size: 13.5px;
     }
 
     /* Rango Bingo compacto en fila horizontal */
@@ -4588,7 +4614,7 @@
       padding: 5px 10px;
     }
 
-    .bingo-trabajo-container:not(.is-public-report) .card-table-datos {
+    .bingo-trabajo-container:not(.is-public-report) .right-column .card-table-datos {
       flex: 1;
       min-height: 0;
       display: flex;
@@ -4596,11 +4622,23 @@
       overflow: hidden;
     }
 
-    .bingo-trabajo-container:not(.is-public-report) .card-table-datos .table-wrapper {
+    .bingo-trabajo-container:not(.is-public-report) .right-column .card-table-datos .table-wrapper {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
       overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .resumen-wrapper .card-table-datos {
+      flex: none;
+      height: auto;
+      overflow: visible;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .resumen-wrapper .card-table-datos .table-wrapper {
+      overflow-x: auto;
+      overflow-y: visible;
       -webkit-overflow-scrolling: touch;
     }
 
