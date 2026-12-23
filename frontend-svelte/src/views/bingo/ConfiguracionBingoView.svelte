@@ -157,7 +157,6 @@
   let precios = [];
   let loadingPrecios = false;
   let savingPrecio = false;
-  let precioModo = "serie"; // 'serie' | 'carton'
   let precioInput = "";
   let editingPrecioUuid = null;
   let deletingPrecioUuid = null;
@@ -189,14 +188,12 @@
   $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configGeneral?.decimales_visuales ?? 2))));
   $: permitirPrecioCero = configGeneral?.permitir_precio_cero !== false;
 
-  // Cálculo exacto en vivo para el formulario de Precios (sin truncar decimales)
+  // Cálculo exacto en vivo para el formulario de Precios (siempre desde precio de serie, sin truncar decimales)
   $: hasPrecioInputValue = precioInput !== "" && precioInput !== null && String(precioInput).trim() !== "";
   $: rawPrecioInputNum = hasPrecioInputValue ? Number(precioInput) : NaN;
   $: computedPrecioPerCarton = Number.isNaN(rawPrecioInputNum)
     ? NaN
-    : precioModo === "serie"
-      ? rawPrecioInputNum / cartonesPorSerie
-      : rawPrecioInputNum;
+    : rawPrecioInputNum / cartonesPorSerie;
   $: isZeroPrecioBlocked =
     !permitirPrecioCero &&
     hasPrecioInputValue &&
@@ -224,10 +221,7 @@
   function formatPrecioOptionLabel(p, dec = decimalesVisuales, cps = cartonesPorSerie) {
     if (!p) return "—";
     const vis = formatMoney(p.precio, dec);
-    if (String(p.modo_precio || "").toLowerCase() === "serie") {
-      return `${vis} (Serie ${cps}: ${formatSerieFromCarton(p.precio, cps)})`;
-    }
-    return vis;
+    return `${vis} (Serie ${cps}: ${formatSerieFromCarton(p.precio, cps)})`;
   }
 
   function getInitialChar(name) {
@@ -264,7 +258,6 @@
     rangoNombre = "";
     editingRangoUuid = null;
     deletingRangoUuid = null;
-    precioModo = "serie";
     precioInput = "";
     editingPrecioUuid = null;
     deletingPrecioUuid = null;
@@ -521,10 +514,8 @@
       return;
     }
 
-    // Conservar todos los decimales exactos sin redondear
-    const exactPrecioStr = precioModo === "serie"
-      ? String(computedPrecioPerCarton)
-      : String(precioInput).trim();
+    // Conservar todos los decimales exactos sin redondear (precio serie / cartones por serie)
+    const exactPrecioStr = String(computedPrecioPerCarton);
 
     savingPrecio = true;
     try {
@@ -538,7 +529,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           precio: exactPrecioStr,
-          modo_precio: precioModo,
+          modo_precio: "serie",
           sala_uuid: selectedSalaUuid
         })
       });
@@ -560,17 +551,12 @@
 
   function startEditPrecio(item) {
     editingPrecioUuid = item.uuid || item.id;
-    const mode = String(item.modo_precio || "carton").toLowerCase() === "serie" ? "serie" : "carton";
-    precioModo = mode;
-    precioInput = mode === "serie"
-      ? formatSerieFromCarton(item.precio, cartonesPorSerie)
-      : String(item.precio ?? "0");
+    precioInput = formatSerieFromCarton(item.precio, cartonesPorSerie);
     deletingPrecioUuid = null;
   }
 
   function cancelEditPrecio() {
     editingPrecioUuid = null;
-    precioModo = "serie";
     precioInput = "";
   }
 
@@ -963,43 +949,9 @@
           </div>
 
           <form class="datos-form" on:submit|preventDefault={handleSubmitPrecio}>
-            <!-- Radio: Modo de definición de precio -->
-            <div class="form-section-box">
-              <span class="field-label">MODO DE DEFINICIÓN</span>
-              <div class="modo-precio-radios" role="radiogroup" aria-label="Modo de definición de precio">
-                <label class="radio-card" class:selected={precioModo === "serie"}>
-                  <input
-                    type="radio"
-                    name="precio-bingo-modo"
-                    value="serie"
-                    bind:group={precioModo}
-                    disabled={savingPrecio || (!canAdd && !editingPrecioUuid) || (editingPrecioUuid && !canEdit)}
-                  />
-                  <span class="radio-card-content">
-                    <span class="radio-card-title">Definir precio de cartón especificando precio de serie</span>
-                    <span class="radio-card-sub">Se divide entre {cartonesPorSerie} {cartonesPorSerie === 1 ? "cartón" : "cartones"} por serie conservando todos los decimales</span>
-                  </span>
-                </label>
-
-                <label class="radio-card" class:selected={precioModo === "carton"}>
-                  <input
-                    type="radio"
-                    name="precio-bingo-modo"
-                    value="carton"
-                    bind:group={precioModo}
-                    disabled={savingPrecio || (!canAdd && !editingPrecioUuid) || (editingPrecioUuid && !canEdit)}
-                  />
-                  <span class="radio-card-content">
-                    <span class="radio-card-title">Definir precio de cartón directamente</span>
-                    <span class="radio-card-sub">Ingresa directamente el precio individual de cada cartón</span>
-                  </span>
-                </label>
-              </div>
-            </div>
-
             <div class="form-section-box">
               <label class="field-label" for="precio-bingo-input">
-                {precioModo === "serie" ? `PRECIO DE SERIE (${cartonesPorSerie} CARTONES)` : "PRECIO DE CARTÓN"}
+                PRECIO DE SERIE ({cartonesPorSerie} {cartonesPorSerie === 1 ? "CARTÓN" : "CARTONES"})
               </label>
               <input
                 id="precio-bingo-input"
@@ -1007,12 +959,12 @@
                 step="any"
                 min="0"
                 class="field-input"
-                placeholder={precioModo === "serie" ? "Ej. 7.00" : "Ej. 1.00"}
+                placeholder="Ej. 7.00"
                 bind:value={precioInput}
                 disabled={savingPrecio || (!canAdd && !editingPrecioUuid) || (editingPrecioUuid && !canEdit)}
               />
 
-              {#if precioModo === "serie" && hasPrecioInputValue && !Number.isNaN(rawPrecioInputNum) && rawPrecioInputNum >= 0}
+              {#if hasPrecioInputValue && !Number.isNaN(rawPrecioInputNum) && rawPrecioInputNum >= 0}
                 <div class="serie-calc-preview">
                   <div class="serie-calc-row">
                     <span class="serie-calc-k">Precio / cartón (guardado exacto):</span>
@@ -1072,18 +1024,17 @@
                     <th class="th-center th-num">N°</th>
                     <th class="th-right">Precio Cartón</th>
                     <th class="th-right">Precio Serie ({cartonesPorSerie})</th>
-                    <th class="th-center">Modo</th>
                     <th class="th-center th-actions">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {#if loadingPrecios}
                     <tr>
-                      <td colspan="5" class="td-empty">Cargando precios...</td>
+                      <td colspan="4" class="td-empty">Cargando precios...</td>
                     </tr>
                   {:else if precios.length === 0}
                     <tr>
-                      <td colspan="5" class="td-empty">
+                      <td colspan="4" class="td-empty">
                         No hay precios registrados para <b>{selectedSala.nombre}</b>.
                       </td>
                     </tr>
@@ -1100,13 +1051,6 @@
                         </td>
                         <td class="td-right td-num td-muted-val">
                           {formatMoney(Number(item.precio) * cartonesPorSerie, decimalesVisuales)}
-                        </td>
-                        <td class="td-center">
-                          {#if item.modo_precio === "serie"}
-                            <span class="modo-serie-badge">Por Serie</span>
-                          {:else}
-                            <span class="editable-pill no">Directo</span>
-                          {/if}
                         </td>
                         <td class="td-center">
                           <div class="row-actions">
@@ -2383,66 +2327,6 @@
     color: #64748b;
   }
 
-  /* Radio cards Modo de Precio */
-  .modo-precio-radios {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 6px;
-  }
-
-  .radio-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 12px;
-    border: 1.5px solid #cbd5e1;
-    border-radius: 8px;
-    background: #ffffff;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-
-  .radio-card:hover {
-    border-color: #93c5fd;
-    background: #f8fafc;
-  }
-
-  .radio-card.selected {
-    border-color: #2563eb;
-    background: #eff6ff;
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
-  }
-
-  .radio-card input[type="radio"] {
-    margin-top: 2px;
-    accent-color: #2563eb;
-    width: 15px;
-    height: 15px;
-    flex-shrink: 0;
-    cursor: pointer;
-  }
-
-  .radio-card-content {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .radio-card-title {
-    font-size: 12.5px;
-    font-weight: 700;
-    color: #0f172a;
-    line-height: 1.25;
-  }
-
-  .radio-card-sub {
-    font-size: 11px;
-    font-weight: 500;
-    color: #64748b;
-    line-height: 1.3;
-  }
-
   /* Preview de cálculo exacto por serie */
   .serie-calc-preview {
     margin-top: 10px;
@@ -2528,17 +2412,6 @@
 
   .btn-go-precios:hover {
     background: #b45309;
-  }
-
-  .modo-serie-badge {
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: #eff6ff;
-    color: #1d4ed8;
-    border: 1px solid #bfdbfe;
-    white-space: nowrap;
   }
 
   .field-sub-hint {
