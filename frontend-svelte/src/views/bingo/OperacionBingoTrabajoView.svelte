@@ -878,9 +878,12 @@
     }
   }
 
-  // Orden cronológico en tabla: partida #1 arriba y la última partida abajo
+  // Orden en tabla Sube y Baja: alternable entre 1→N (asc) y N→1 (desc)
+  let tableSortAsc = true;
   let displayRows = [];
-  $: displayRows = Array.isArray(rows) ? rows : [];
+  $: displayRows = Array.isArray(rows)
+    ? (tableSortAsc ? rows : [...rows].reverse())
+    : [];
   $: globalLastRow = Array.isArray(rows) && rows.length > 0 ? rows[rows.length - 1] : null;
 
   // Set con el UUID del último registro activo de cada valor_carton_uuid
@@ -1520,6 +1523,27 @@
 
           {#if rows.length > 0}
             <div class="totals-top-strip">
+              <button
+                type="button"
+                class="btn-sort-order"
+                class:is-desc={!tableSortAsc}
+                title={tableSortAsc
+                  ? 'Orden actual: de arriba hacia abajo (1 → ' + rows.length + '). Clic para invertir'
+                  : 'Orden actual: de abajo hacia arriba (' + rows.length + ' → 1). Clic para invertir'}
+                aria-label="Alternar orden de partidas"
+                on:click={() => (tableSortAsc = !tableSortAsc)}
+              >
+                <svg class="sort-order-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  {#if tableSortAsc}
+                    <path d="M12 5v14" />
+                    <path d="m17 14-5 5-5-5" />
+                  {:else}
+                    <path d="M12 19V5" />
+                    <path d="m7 10 5-5 5 5" />
+                  {/if}
+                </svg>
+                <span class="sort-order-tag">{tableSortAsc ? '1→' + rows.length : rows.length + '→1'}</span>
+              </button>
               <div class="totals-top-item totals-top-partidas">
                 <span class="totals-top-label">Partidas</span>
                 <span class="totals-top-val">{rows.length}</span>
@@ -1689,8 +1713,8 @@
                     </tr>
                   {:else}
                     {#each displayRows as row, visualIdx (row.uuid || row.id)}
-                      {@const rowNumber = visualIdx + 1}
-                      {@const isGlobalLast = visualIdx === displayRows.length - 1}
+                      {@const rowNumber = tableSortAsc ? (visualIdx + 1) : (displayRows.length - visualIdx)}
+                      {@const isGlobalLast = rowNumber === rows.length}
                       {@const rowId = String(row.uuid || row.id)}
                       {@const totalCartones = calcTotalCartones(row)}
                       {@const totalCierre = calcTotalCartonesCierre(row)}
@@ -2998,14 +3022,62 @@
 
   .totals-top-strip {
     display: grid;
-    grid-template-columns: auto repeat(3, minmax(0, 1fr));
+    grid-template-columns: auto auto repeat(3, minmax(0, 1fr));
     align-items: center;
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
-    padding: 8px 14px;
+    padding: 8px 14px 8px 8px;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
     gap: 12px;
+  }
+
+  .btn-sort-order {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 40px;
+    height: 40px;
+    padding: 4px 6px;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    background: #f8fafc;
+    color: #334155;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.08s ease;
+    user-select: none;
+  }
+
+  .btn-sort-order:hover {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+  }
+
+  .btn-sort-order:active {
+    transform: translateY(1px);
+  }
+
+  .btn-sort-order.is-desc {
+    background: #eff6ff;
+    border-color: #3b82f6;
+    color: #1d4ed8;
+  }
+
+  .sort-order-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+
+  .sort-order-tag {
+    font-size: 9.5px;
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .totals-top-item {
@@ -3018,9 +3090,9 @@
   }
 
   .totals-top-item.totals-top-partidas {
-    padding-left: 0;
+    padding-left: 12px;
     padding-right: 4px;
-    border-left: none;
+    border-left: 1px solid #e2e8f0;
     align-items: center;
     min-width: 64px;
   }
