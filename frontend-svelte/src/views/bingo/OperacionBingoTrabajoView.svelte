@@ -58,6 +58,44 @@
   let inicioInputEl = null;
   let finInputEl = null;
   let activeKeypadTarget = 'fin';
+  let isMobileViewport = false;
+  let lastInicioTapAt = 0;
+  let mobileSnapEl = null;
+  let mobileTableSectionEl = null;
+  let mobileMediaQuery = null;
+
+  function syncMobileViewport(e) {
+    isMobileViewport = Boolean(e?.matches);
+  }
+
+  function handleInicioInputClick() {
+    if (!isInicioLocked) {
+      activeKeypadTarget = 'inicio';
+      return;
+    }
+    if (isMobileViewport && isSelectedValorInicioEditable) {
+      const now = Date.now();
+      if (now - lastInicioTapAt < 380) {
+        lastInicioTapAt = 0;
+        unlockInicioOnDblClick();
+      } else {
+        lastInicioTapAt = now;
+      }
+    }
+  }
+
+  function handleFinInputClick() {
+    activeKeypadTarget = 'fin';
+  }
+
+  function scrollMobileToSection(section) {
+    if (!mobileSnapEl) return;
+    if (section === 'table' && mobileTableSectionEl) {
+      mobileTableSectionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      mobileSnapEl.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
 
   $: if (isInicioLocked && activeKeypadTarget === 'inicio') {
     activeKeypadTarget = 'fin';
@@ -75,11 +113,11 @@
     if (target === 'inicio') {
       const current = formInicio === null || formInicio === undefined ? '' : String(formInicio);
       formInicio = current + String(digit);
-      if (inicioInputEl && !inicioInputEl.disabled) inicioInputEl.focus();
+      if (!isMobileViewport && inicioInputEl && !inicioInputEl.disabled) inicioInputEl.focus();
     } else {
       const current = formFin === null || formFin === undefined ? '' : String(formFin);
       formFin = current + String(digit);
-      if (finInputEl && !finInputEl.disabled) finInputEl.focus();
+      if (!isMobileViewport && finInputEl && !finInputEl.disabled) finInputEl.focus();
     }
   }
 
@@ -89,11 +127,11 @@
     if (target === 'inicio') {
       const current = formInicio === null || formInicio === undefined ? '' : String(formInicio);
       formInicio = current.slice(0, -1);
-      if (inicioInputEl && !inicioInputEl.disabled) inicioInputEl.focus();
+      if (!isMobileViewport && inicioInputEl && !inicioInputEl.disabled) inicioInputEl.focus();
     } else {
       const current = formFin === null || formFin === undefined ? '' : String(formFin);
       formFin = current.slice(0, -1);
-      if (finInputEl && !finInputEl.disabled) finInputEl.focus();
+      if (!isMobileViewport && finInputEl && !finInputEl.disabled) finInputEl.focus();
     }
   }
 
@@ -478,7 +516,7 @@
     isInicioLocked = false;
     activeKeypadTarget = 'inicio';
     await tick();
-    if (inicioInputEl) {
+    if (!isMobileViewport && inicioInputEl) {
       inicioInputEl.focus();
       inicioInputEl.select();
     }
@@ -486,6 +524,7 @@
 
   async function focusFinInput() {
     activeKeypadTarget = 'fin';
+    if (isMobileViewport) return;
     await tick();
     if (finInputEl && !finInputEl.disabled) {
       finInputEl.focus();
@@ -1108,6 +1147,15 @@
   }
 
   onMount(() => {
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      mobileMediaQuery = window.matchMedia('(max-width: 768px)');
+      isMobileViewport = mobileMediaQuery.matches;
+      if (mobileMediaQuery.addEventListener) {
+        mobileMediaQuery.addEventListener('change', syncMobileViewport);
+      } else if (mobileMediaQuery.addListener) {
+        mobileMediaQuery.addListener(syncMobileViewport);
+      }
+    }
     unsubRoute = currentRouteStore.subscribe((r) => parseRoute(r));
     if (isPublic) {
       activeSubvista = 'resumen';
@@ -1122,6 +1170,13 @@
   });
 
   onDestroy(() => {
+    if (mobileMediaQuery) {
+      if (mobileMediaQuery.removeEventListener) {
+        mobileMediaQuery.removeEventListener('change', syncMobileViewport);
+      } else if (mobileMediaQuery.removeListener) {
+        mobileMediaQuery.removeListener(syncMobileViewport);
+      }
+    }
     if (unsubRoute) unsubRoute();
     if (unsubWs) unsubWs();
   });
@@ -1252,7 +1307,7 @@
     </div>
   {:else if libro}
     {#if activeSubvista === 'sube-y-baja'}
-      <div class="datos-grid">
+      <div class="datos-grid" bind:this={mobileSnapEl}>
         <!-- Tarjeta Izquierda: Formulario Sube y Baja -->
         <div class="card-form-datos">
           <div class="card-title-box">
@@ -1345,13 +1400,16 @@
                       id="syb-inicio"
                       type="number"
                       step="1"
+                      inputmode={isMobileViewport ? 'none' : 'numeric'}
                       class="field-input"
                       class:field-locked={isInicioLocked}
                       class:field-locked-unlockable={isInicioLocked && isSelectedValorInicioEditable}
                       class:has-lock-icon={isInicioLocked && isSelectedValorInicioEditable}
-                      readonly={isInicioLocked}
+                      class:field-keypad-active={isMobileViewport && !isInicioLocked && activeKeypadTarget === 'inicio'}
+                      readonly={isInicioLocked || isMobileViewport}
                       placeholder="Ej. 1000"
                       bind:value={formInicio}
+                      on:click={handleInicioInputClick}
                       on:focus={() => { if (!isInicioLocked) activeKeypadTarget = 'inicio'; }}
                       disabled={(isInicioLocked && !isSelectedValorInicioEditable) || savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
                     />
@@ -1365,9 +1423,13 @@
                     id="syb-fin"
                     type="number"
                     step="1"
+                    inputmode={isMobileViewport ? 'none' : 'numeric'}
                     class="field-input"
+                    class:field-keypad-active={isMobileViewport && activeKeypadTarget === 'fin'}
+                    readonly={isMobileViewport}
                     placeholder="Ej. 1060"
                     bind:value={formFin}
+                    on:click={handleFinInputClick}
                     on:focus={() => (activeKeypadTarget = 'fin')}
                     disabled={savingForm || (!canAdd && !editingRowUuid) || (editingRowUuid && !canEdit)}
                   />
@@ -1426,11 +1488,6 @@
                     on:mousedown|preventDefault
                     on:click={handleKeypadBackspace}
                   >
-                    <svg class="keypad-del-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
-                      <line x1="18" y1="9" x2="12" y2="15" />
-                      <line x1="12" y1="9" x2="18" y2="15" />
-                    </svg>
                     <span class="keypad-del-text">Borrar</span>
                   </button>
                 </div>
@@ -1503,11 +1560,25 @@
                 {/if}
               {/if}
             </div>
+            <button
+              type="button"
+              class="mobile-section-cue"
+              on:click={() => scrollMobileToSection('table')}
+            >
+              <span>↓ Ver partidas ({rows.length})</span>
+            </button>
           </form>
         </div>
 
         <!-- Columna Derecha: Leyenda de colores + Totales + Tabla Sube y Baja -->
-        <div class="right-column">
+        <div class="right-column" bind:this={mobileTableSectionEl}>
+          <button
+            type="button"
+            class="mobile-section-cue mobile-section-cue-up"
+            on:click={() => scrollMobileToSection('form')}
+          >
+            <span>↑ Volver a Sube y Baja</span>
+          </button>
           {#if leyendaValores.length > 0}
             <div class="cierre-help-strip">
               <div class="color-legend-items">
@@ -2625,8 +2696,6 @@
   }
 
   .keypad-btn-delete {
-    flex-direction: column;
-    gap: 2px;
     background: #fef2f2;
     border-color: #fecaca;
     color: #dc2626;
@@ -2642,17 +2711,21 @@
     background: #fecaca;
   }
 
-  .keypad-del-icon {
-    width: 17px;
-    height: 17px;
-    flex-shrink: 0;
-  }
-
   .keypad-del-text {
-    font-size: 10px;
+    font-size: 13px;
     font-weight: 800;
     line-height: 1;
     letter-spacing: 0.2px;
+  }
+
+  .field-input.field-keypad-active {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+    background: #ffffff;
+  }
+
+  .mobile-section-cue {
+    display: none;
   }
 
   .two-col-inputs {
@@ -4012,6 +4085,473 @@
   @page {
     size: letter portrait;
     margin: 10mm;
+  }
+
+  /* =====================================================================
+     MODO INMERSIVO MÓVIL (100dvh x 100vw + Scroll-Snap entre Formulario y Tabla)
+     ===================================================================== */
+  @media screen and (max-width: 768px) {
+    .bingo-trabajo-container:not(.is-public-report) {
+      flex: 1;
+      min-height: 0;
+      height: 100%;
+      width: 100%;
+      gap: 0;
+      overflow: hidden;
+      background: #f4f6f9;
+      animation: none;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .bingo-report-header {
+      flex-shrink: 0;
+      padding: 7px 12px;
+      border-radius: 0;
+      border-left: none;
+      border-right: none;
+      border-top: none;
+      gap: 8px;
+      flex-wrap: nowrap;
+      box-shadow: none;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .nav-left {
+      min-width: 0;
+      flex: 1;
+      gap: 6px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .header-titles {
+      min-width: 0;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .title-row {
+      gap: 6px;
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .main-title {
+      font-size: 14.5px;
+      white-space: nowrap;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .badge-sala {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 135px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .subtitle,
+    .bingo-trabajo-container:not(.is-public-report) .badge-id,
+    .bingo-trabajo-container:not(.is-public-report) .badge-live-ws {
+      display: none;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .btn-back {
+      padding: 5px 10px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .subvistas-tabs-wrapper {
+      flex-shrink: 0;
+      border-radius: 0;
+      border-left: none;
+      border-right: none;
+      border-top: none;
+      padding: 5px 10px;
+      gap: 8px;
+      box-shadow: none;
+      background: #ffffff;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .subvistas-tabs {
+      flex: 1;
+      min-width: 0;
+      gap: 6px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .subvista-tab-btn {
+      flex: 1;
+      min-width: 0;
+      flex-direction: row;
+      gap: 6px;
+      padding: 7px 10px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .tab-label {
+      font-size: 13px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .tab-category-badge {
+      font-size: 8.5px;
+      padding: 1px 5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .btn-resumen-action {
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+
+    /* Contenedor Scroll-Snap 100% alto restante para Sube y Baja */
+    .bingo-trabajo-container:not(.is-public-report) .datos-grid {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scroll-snap-type: y mandatory;
+      scroll-behavior: smooth;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+    }
+
+    /* Slide 1: Formulario + Teclado numérico adaptado a 100% del viewport disponible */
+    .bingo-trabajo-container:not(.is-public-report) .card-form-datos {
+      flex: 0 0 100%;
+      height: 100%;
+      min-height: 100%;
+      max-height: 100%;
+      width: 100%;
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+      border-radius: 0;
+      border: none;
+      box-shadow: none;
+      padding: 8px 10px 8px;
+      gap: 0;
+      overflow: hidden;
+      background: #ffffff;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .card-title-box {
+      display: none;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .datos-form {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      overflow: hidden;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .form-section-box {
+      padding: 8px 10px;
+      gap: 5px;
+      flex-shrink: 0;
+      border-radius: 9px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .field-label {
+      font-size: 10.5px;
+      margin-bottom: 3px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .valor-locked-display {
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .two-col-inputs {
+      gap: 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .field-input {
+      padding: 8px 10px;
+      font-size: 16px;
+      font-weight: 800;
+      touch-action: manipulation;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .range-status-slot {
+      height: 30px;
+      min-height: 30px;
+      max-height: 30px;
+      font-size: 11.5px;
+    }
+
+    /* Botonera crece proporcionalmente para llenar la pantalla de forma cómoda */
+    .bingo-trabajo-container:not(.is-public-report) .keypad-section-box {
+      flex: 1;
+      min-height: 150px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .keypad-layout {
+      flex: 1;
+      height: 100%;
+      gap: 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .keypad-digits-grid {
+      height: 100%;
+      grid-template-rows: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .keypad-side-col {
+      height: 100%;
+      gap: 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .keypad-btn {
+      height: 100%;
+      min-height: 44px;
+      font-size: 21px;
+      border-radius: 10px;
+      touch-action: manipulation;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .keypad-btn-zero {
+      font-size: 22px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .keypad-del-text {
+      font-size: 14px;
+    }
+
+    /* Rango Bingo compacto en fila horizontal */
+    .bingo-trabajo-container:not(.is-public-report) .rangos-radio-grid {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 6px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .radio-option {
+      flex: 1 0 auto;
+      justify-content: center;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      border-radius: 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .form-actions {
+      flex-shrink: 0;
+      gap: 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .btn-primary-save,
+    .bingo-trabajo-container:not(.is-public-report) .btn-cierre-dark {
+      min-height: 46px;
+      padding: 10px 12px;
+      font-size: 14.5px;
+      border-radius: 10px;
+      touch-action: manipulation;
+    }
+
+    .mobile-section-cue {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      flex-shrink: 0;
+      padding: 4px 10px;
+      border: 1px dashed #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .mobile-section-cue:active {
+      background: #e2e8f0;
+    }
+
+    .mobile-section-cue-up {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+      color: #1d4ed8;
+    }
+
+    /* Slide 2: Tabla de partidas + Última partida + Totales en 100% del viewport */
+    .bingo-trabajo-container:not(.is-public-report) .right-column {
+      flex: 0 0 100%;
+      height: 100%;
+      min-height: 100%;
+      max-height: 100%;
+      width: 100%;
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+      padding: 8px;
+      gap: 7px;
+      overflow: hidden;
+      box-sizing: border-box;
+      background: #f4f6f9;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .cierre-help-strip {
+      flex-shrink: 0;
+      padding: 5px 8px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .color-legend-items {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      width: 100%;
+      padding-bottom: 1px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .color-legend-chip {
+      flex-shrink: 0;
+      font-size: 10.5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-strip {
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: auto auto repeat(3, minmax(0, 1fr));
+      padding: 6px 8px;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .btn-sort-order {
+      min-width: 34px;
+      height: 36px;
+      padding: 3px 4px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item {
+      padding-left: 6px;
+      border-left: 1px solid #e2e8f0;
+      align-items: flex-start;
+      text-align: left;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-partidas {
+      min-width: 40px;
+      padding-left: 6px;
+      padding-right: 2px;
+      align-items: center;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-final {
+      align-items: flex-end;
+      text-align: right;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-item.totals-top-final .totals-top-val-row {
+      align-items: flex-end;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-label {
+      font-size: 8.5px;
+      letter-spacing: 0.1px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-val {
+      font-size: 12.5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .totals-top-strip .series-sub {
+      font-size: 9px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .last-partida-card {
+      flex-shrink: 0;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .last-partida-header {
+      padding: 5px 10px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .card-table-datos {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .card-table-datos .table-wrapper {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .datos-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      padding: 8px 6px;
+      font-size: 11px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .td-index {
+      width: 44px;
+      min-width: 44px;
+      max-width: 44px;
+      padding: 4px 2px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .row-num-val {
+      font-size: 12.5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .row-time-tiny {
+      font-size: 9px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .diag-cell.diag-box-inline {
+      width: 72px;
+      min-width: 72px;
+      max-width: 72px;
+      flex: 0 0 72px;
+      height: 38px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .diag-top-left,
+    .bingo-trabajo-container:not(.is-public-report) .diag-bottom-right {
+      font-size: 10.5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .inicios-combined-box,
+    .bingo-trabajo-container:not(.is-public-report) .cierre-triple-box {
+      gap: 5px;
+      padding-right: 6px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .td-num,
+    .bingo-trabajo-container:not(.is-public-report) .cierre-total-badge {
+      font-size: 11.5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .series-sub {
+      font-size: 9.5px;
+    }
+
+    .bingo-trabajo-container:not(.is-public-report) .td-right {
+      padding: 6px 8px;
+    }
+
+    /* Pestaña Resumen scrolleable en móvil dentro del viewport inmersivo */
+    .bingo-trabajo-container:not(.is-public-report) .resumen-wrapper {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px;
+      -webkit-overflow-scrolling: touch;
+    }
   }
 
   @media print {

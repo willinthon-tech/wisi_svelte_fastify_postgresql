@@ -977,6 +977,7 @@
       class="app-layout {$isSidebarOpenStore
         ? 'sidebar-expanded'
         : 'sidebar-collapsed'}"
+      class:bingo-trabajo-mobile-layout={String($currentRouteStore || '').startsWith('bingo/operacion/')}
     >
       <!-- Left Navy Sidebar -->
     <Sidebar
@@ -995,6 +996,7 @@
       <!-- Content Body -->
       <main
         class="content-body"
+        class:bingo-trabajo-mobile-body={String($currentRouteStore || '').startsWith('bingo/operacion/')}
         class:corte-view-fluid={String($currentRouteStore || '').startsWith('rrhh/cortes/calculos') || String($currentRouteStore || '').startsWith('maquinas/maquinas/vista') || String($currentRouteStore || '').startsWith('maquinas/vista') || String($currentRouteStore || '').startsWith('erp') || String($currentRouteStore || '').startsWith('administrativo') || String($currentRouteStore || '').startsWith('contabilidad') || String($currentRouteStore || '').startsWith('contable') || String($currentRouteStore || '').startsWith('nomina')}
       >
         <!-- Page Title Header without breadcrumbs -->
