@@ -188,6 +188,28 @@
   $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configGeneral?.decimales_visuales ?? 2))));
   $: permitirPrecioCero = configGeneral?.permitir_precio_cero !== false;
 
+  // Columnas dinámicas x(N-1) ... x1 al lado de Precio Serie (para 6 => x5, x4, x3, x2, x1)
+  $: precioMultipliers = (() => {
+    const cps = Math.min(20, Math.max(1, cartonesPorSerie));
+    const arr = [];
+    for (let k = cps - 1; k >= 1; k--) {
+      arr.push(k);
+    }
+    return arr;
+  })();
+
+  function formatCleanHalfPrice(unitPrice, qty, dec = decimalesVisuales) {
+    const total = Number(unitPrice ?? 0) * Number(qty);
+    if (!Number.isFinite(total)) return "";
+    // Solo mostrar precios exactos en entero (.00) o mitad (.50)
+    const doubled = total * 2;
+    if (Math.abs(doubled - Math.round(doubled)) > 1e-6) {
+      return "";
+    }
+    const cleanVal = Math.round(doubled) / 2;
+    return formatMoney(cleanVal, dec);
+  }
+
   // Cálculo exacto en vivo para el formulario de Precios (siempre desde precio de serie, sin truncar decimales)
   $: hasPrecioInputValue = precioInput !== "" && precioInput !== null && String(precioInput).trim() !== "";
   $: rawPrecioInputNum = hasPrecioInputValue ? Number(precioInput) : NaN;
@@ -1018,23 +1040,26 @@
 
           <div class="card-table-datos">
             <div class="table-wrapper">
-              <table class="datos-table">
+              <table class="datos-table precios-table">
                 <thead>
                   <tr>
                     <th class="th-center th-num">N°</th>
                     <th class="th-right">Precio Cartón</th>
                     <th class="th-right">Precio Serie ({cartonesPorSerie})</th>
+                    {#each precioMultipliers as mult (mult)}
+                      <th class="th-right th-mult">x{mult}</th>
+                    {/each}
                     <th class="th-center th-actions">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {#if loadingPrecios}
                     <tr>
-                      <td colspan="4" class="td-empty">Cargando precios...</td>
+                      <td colspan={4 + precioMultipliers.length} class="td-empty">Cargando precios...</td>
                     </tr>
                   {:else if precios.length === 0}
                     <tr>
-                      <td colspan="4" class="td-empty">
+                      <td colspan={4 + precioMultipliers.length} class="td-empty">
                         No hay precios registrados para <b>{selectedSala.nombre}</b>.
                       </td>
                     </tr>
@@ -1049,9 +1074,19 @@
                         >
                           {formatMoney(item.precio, decimalesVisuales)}
                         </td>
-                        <td class="td-right td-num td-muted-val">
+                        <td class="td-right td-num td-serie-col">
                           {formatMoney(Number(item.precio) * cartonesPorSerie, decimalesVisuales)}
                         </td>
+                        {#each precioMultipliers as mult (mult)}
+                          {@const cleanMultVal = formatCleanHalfPrice(item.precio, mult, decimalesVisuales)}
+                          <td
+                            class="td-right td-num td-mult"
+                            class:td-mult-empty={!cleanMultVal}
+                            title={cleanMultVal ? `${mult} ${mult === 1 ? 'cartón' : 'cartones'}: ${cleanMultVal}` : `${mult} ${mult === 1 ? 'cartón' : 'cartones'} (no da entero ni .50)`}
+                          >
+                            {cleanMultVal || "—"}
+                          </td>
+                        {/each}
                         <td class="td-center">
                           <div class="row-actions">
                             {#if deletingPrecioUuid === itemId}
@@ -2374,9 +2409,25 @@
     line-height: 1.35;
   }
 
-  .td-muted-val {
-    color: #64748b;
-    font-weight: 600;
+  .td-serie-col {
+    color: #1d4ed8;
+    font-weight: 800;
+  }
+
+  .precios-table .th-mult,
+  .precios-table .td-mult {
+    padding: 10px 8px;
+    white-space: nowrap;
+  }
+
+  .precios-table .td-mult {
+    color: #047857;
+    font-weight: 700;
+  }
+
+  .precios-table .td-mult.td-mult-empty {
+    color: #cbd5e1;
+    font-weight: 500;
   }
 
   .field-select {
