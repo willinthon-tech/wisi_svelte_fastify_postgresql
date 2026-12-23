@@ -183,6 +183,37 @@
     deleting: false
   };
   let quickEditFinEl = null;
+  let qeActiveField = 'fin'; // 'inicio' | 'fin' | 'cierreFin'
+
+  function selectQeField(field) {
+    if (quickEditModal.saving || quickEditModal.deleting) return;
+    if (field === 'inicio' && !quickEditModal.inicioEditable) return;
+    qeActiveField = field;
+  }
+
+  function handleQeKeypadDigit(digit) {
+    if (!quickEditModal.open || quickEditModal.saving || quickEditModal.deleting || !canEdit) return;
+    const field = qeActiveField === 'inicio' && !quickEditModal.inicioEditable ? 'fin' : qeActiveField;
+    const current = quickEditModal[field] === null || quickEditModal[field] === undefined
+      ? ''
+      : String(quickEditModal[field]);
+    quickEditModal = {
+      ...quickEditModal,
+      [field]: current + String(digit)
+    };
+  }
+
+  function handleQeKeypadBackspace() {
+    if (!quickEditModal.open || quickEditModal.saving || quickEditModal.deleting || !canEdit) return;
+    const field = qeActiveField === 'inicio' && !quickEditModal.inicioEditable ? 'fin' : qeActiveField;
+    const current = quickEditModal[field] === null || quickEditModal[field] === undefined
+      ? ''
+      : String(quickEditModal[field]);
+    quickEditModal = {
+      ...quickEditModal,
+      [field]: current.slice(0, -1)
+    };
+  }
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -759,8 +790,9 @@
       deleting: false
     };
 
+    qeActiveField = 'fin';
     await tick();
-    if (quickEditFinEl && canEdit) {
+    if (!isMobileViewport && quickEditFinEl && canEdit) {
       quickEditFinEl.focus();
       quickEditFinEl.select();
     }
@@ -2188,11 +2220,16 @@
                 id="qe-inicio"
                 type="number"
                 step="1"
+                inputmode={isMobileViewport ? 'none' : 'numeric'}
+                readonly={isMobileViewport || !quickEditModal.inicioEditable}
                 class="qe-input"
                 class:qe-input-locked={!quickEditModal.inicioEditable}
                 class:qe-input-error={qeRangeInvalid}
+                class:qe-input-keypad-active={isMobileViewport && quickEditModal.inicioEditable && qeActiveField === 'inicio'}
                 disabled={!quickEditModal.inicioEditable || quickEditModal.saving}
                 bind:value={quickEditModal.inicio}
+                on:click={() => selectQeField('inicio')}
+                on:focus={() => selectQeField('inicio')}
               />
               {#if !quickEditModal.inicioEditable && quickEditModal.prevSameValorInfo}
                 <span class="qe-field-hint">
@@ -2208,24 +2245,35 @@
                 bind:this={quickEditFinEl}
                 type="number"
                 step="1"
+                inputmode={isMobileViewport ? 'none' : 'numeric'}
+                readonly={isMobileViewport}
                 class="qe-input"
                 class:qe-input-error={qeRangeInvalid}
+                class:qe-input-keypad-active={isMobileViewport && qeActiveField === 'fin'}
                 disabled={quickEditModal.saving}
                 bind:value={quickEditModal.fin}
+                on:click={() => selectQeField('fin')}
+                on:focus={() => selectQeField('fin')}
               />
             </div>
           </div>
 
-          {#if qeRangeInvalid}
-            <div class="qe-feedback qe-feedback-error">
-              Inicio no puede ser mayor a Fin
-            </div>
-          {:else if qeTotalCartones > 0}
-            <div class="qe-feedback qe-feedback-blue">
+          <div
+            class="qe-feedback"
+            class:qe-feedback-error={qeRangeInvalid}
+            class:qe-feedback-blue={!qeRangeInvalid && qeTotalCartones > 0}
+            class:qe-feedback-muted={!qeRangeInvalid && qeTotalCartones <= 0}
+          >
+            {#if qeRangeInvalid}
+              <span>Inicio no puede ser mayor a Fin</span>
+            {:else if qeTotalCartones > 0}
               <span>Cartones: <strong>{formatInt(qeTotalCartones)}</strong></span>
               <span class="qe-feedback-sub">{formatSeriesLabel(qeTotalCartones)}</span>
-            </div>
-          {/if}
+            {:else}
+              <span>Cartones: <strong>0</strong></span>
+              <span class="qe-feedback-sub">Series: 0</span>
+            {/if}
+          </div>
         </div>
 
         <!-- Paso 2: Cierre -->
@@ -2267,29 +2315,35 @@
                 id="qe-cierre-fin"
                 type="number"
                 step="1"
+                inputmode={isMobileViewport ? 'none' : 'numeric'}
+                readonly={isMobileViewport}
                 class="qe-input"
                 class:qe-input-error={qeCierreInvalid}
+                class:qe-input-keypad-active={isMobileViewport && qeActiveField === 'cierreFin'}
                 disabled={quickEditModal.saving}
                 placeholder={!Number.isNaN(qeCierreInicioNum) ? `Ej. ${qeCierreInicioNum}` : 'Opcional'}
                 bind:value={quickEditModal.cierreFin}
+                on:click={() => selectQeField('cierreFin')}
+                on:focus={() => selectQeField('cierreFin')}
               />
             </div>
           </div>
 
-          {#if qeCierreInvalid}
-            <div class="qe-feedback qe-feedback-error">
-              Cierre Fin no puede ser menor a Cierre Inicio ({formatInt(qeCierreInicioNum)})
-            </div>
-          {:else if qeTotalCierre > 0}
-            <div class="qe-feedback qe-feedback-amber">
+          <div
+            class="qe-feedback"
+            class:qe-feedback-error={qeCierreInvalid}
+            class:qe-feedback-amber={!qeCierreInvalid && qeTotalCierre > 0}
+            class:qe-feedback-muted={!qeCierreInvalid && qeTotalCierre <= 0}
+          >
+            {#if qeCierreInvalid}
+              <span>Cierre Fin menor a {formatInt(qeCierreInicioNum)}</span>
+            {:else if qeTotalCierre > 0}
               <span>Cierre: <strong>{formatInt(qeTotalCierre)}</strong></span>
               <span class="qe-feedback-sub">{formatSeriesLabel(qeTotalCierre)}</span>
-            </div>
-          {:else}
-            <div class="qe-feedback qe-feedback-muted">
-              Sin cierre (deja Cierre Fin vacío o en 0 para no aplicar cierre)
-            </div>
-          {/if}
+            {:else}
+              <span class="qe-feedback-muted-text">Sin cierre (vacío o 0 para omitir)</span>
+            {/if}
+          </div>
         </div>
 
         <!-- Resumen total de la partida -->
@@ -2300,6 +2354,47 @@
             {#if qeTotalPartida > 0}
               <span class="qe-total-sub">{formatSeriesLabel(qeTotalPartida)}</span>
             {/if}
+          </div>
+        </div>
+
+        <!-- Botonera numérica rápida móvil (solo visible en móvil) -->
+        <div class="qe-keypad-box" role="group" aria-label="Teclado numérico edición rápida">
+          <div class="keypad-layout">
+            <div class="keypad-digits-grid">
+              {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as digit (digit)}
+                <button
+                  type="button"
+                  class="keypad-btn"
+                  disabled={quickEditModal.saving || quickEditModal.deleting || !canEdit}
+                  on:mousedown|preventDefault
+                  on:click={() => handleQeKeypadDigit(digit)}
+                >
+                  {digit}
+                </button>
+              {/each}
+            </div>
+            <div class="keypad-side-col">
+              <button
+                type="button"
+                class="keypad-btn keypad-btn-tall keypad-btn-zero"
+                disabled={quickEditModal.saving || quickEditModal.deleting || !canEdit}
+                on:mousedown|preventDefault
+                on:click={() => handleQeKeypadDigit(0)}
+              >
+                0
+              </button>
+              <button
+                type="button"
+                class="keypad-btn keypad-btn-tall keypad-btn-delete"
+                title="Borrar último dígito"
+                aria-label="Borrar último dígito"
+                disabled={quickEditModal.saving || quickEditModal.deleting || !canEdit}
+                on:mousedown|preventDefault
+                on:click={handleQeKeypadBackspace}
+              >
+                <span class="keypad-del-text">Borrar</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -3737,11 +3832,23 @@
     box-sizing: border-box;
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    -moz-appearance: textfield;
   }
 
-  .qe-input:focus {
+  .qe-input::-webkit-outer-spin-button,
+  .qe-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  .qe-input:focus,
+  .qe-input.qe-input-keypad-active {
     border-color: #2563eb;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+  }
+
+  .qe-keypad-box {
+    display: none;
   }
 
   .qe-input.qe-input-locked {
@@ -4760,6 +4867,235 @@
       overflow-y: auto;
       padding: 10px;
       -webkit-overflow-scrolling: touch;
+    }
+
+    /* =====================================================================
+       MODAL DE EDICIÓN RÁPIDA EN MÓVIL (100dvh x 100vw + Botonera 3-3-3-2)
+       ===================================================================== */
+    .qe-modal-backdrop {
+      padding: 0;
+      align-items: stretch;
+      justify-content: stretch;
+      background: #ffffff;
+      backdrop-filter: none;
+    }
+
+    .qe-modal-card {
+      width: 100vw;
+      max-width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      max-height: 100dvh;
+      border-radius: 0;
+      border: none;
+      box-shadow: none;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      box-sizing: border-box;
+    }
+
+    .qe-modal-header {
+      flex-shrink: 0;
+      padding: 10px 12px;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .qe-header-info {
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .qe-modal-title {
+      font-size: 14.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .qe-meta-pills {
+      gap: 5px;
+    }
+
+    .qe-pill-valor,
+    .qe-pill-rango,
+    .qe-pill-time {
+      font-size: 10px;
+      padding: 2px 6px;
+    }
+
+    .qe-modal-body {
+      flex: 1;
+      min-height: 0;
+      padding: 8px 10px 10px;
+      gap: 7px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .qe-section {
+      flex-shrink: 0;
+      padding: 8px 10px;
+      gap: 6px;
+      border-radius: 9px;
+    }
+
+    .qe-step-badge {
+      width: 18px;
+      height: 18px;
+      font-size: 10px;
+    }
+
+    .qe-section-title {
+      font-size: 11px;
+    }
+
+    .qe-grid-2 {
+      gap: 8px;
+    }
+
+    .qe-field {
+      gap: 3px;
+    }
+
+    .qe-label {
+      font-size: 10px;
+    }
+
+    .qe-input {
+      padding: 7px 10px;
+      font-size: 16px;
+      font-weight: 800;
+      touch-action: manipulation;
+    }
+
+    .qe-field-hint {
+      display: none;
+    }
+
+    .qe-feedback {
+      height: 26px;
+      min-height: 26px;
+      max-height: 26px;
+      padding: 0 9px;
+      font-size: 11px;
+      box-sizing: border-box;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .qe-feedback-sub,
+    .qe-feedback-muted-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .qe-total-bar {
+      flex-shrink: 0;
+      padding: 7px 12px;
+      border-radius: 9px;
+    }
+
+    .qe-total-label {
+      font-size: 11px;
+    }
+
+    .qe-total-num {
+      font-size: 15.5px;
+    }
+
+    .qe-total-sub {
+      font-size: 11px;
+    }
+
+    .qe-keypad-box {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 0;
+      min-height: 0;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
+      padding: 7px;
+      overflow: hidden;
+      box-sizing: border-box;
+    }
+
+    .qe-keypad-box .keypad-layout {
+      flex: 1 1 0;
+      min-height: 0;
+      height: 100%;
+      gap: 6px;
+    }
+
+    .qe-keypad-box .keypad-digits-grid {
+      min-height: 0;
+      height: 100%;
+      grid-template-rows: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .qe-keypad-box .keypad-side-col {
+      min-height: 0;
+      height: 100%;
+      gap: 6px;
+    }
+
+    .qe-keypad-box .keypad-btn {
+      height: 100%;
+      min-height: 0;
+      font-size: 19px;
+      border-radius: 9px;
+      touch-action: manipulation;
+    }
+
+    .qe-keypad-box .keypad-btn-tall {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+
+    .qe-keypad-box .keypad-btn-zero {
+      font-size: 20px;
+    }
+
+    .qe-keypad-box .keypad-del-text {
+      font-size: 13.5px;
+    }
+
+    .qe-modal-footer {
+      flex-shrink: 0;
+      padding-top: 2px;
+      gap: 8px;
+    }
+
+    .qe-footer-left,
+    .qe-footer-right {
+      gap: 8px;
+    }
+
+    .qe-footer-right {
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    .qe-btn-delete,
+    .qe-btn-cancel,
+    .qe-btn-save {
+      min-height: 44px;
+      padding: 9px 12px;
+      font-size: 13px;
+      border-radius: 9px;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+
+    .qe-btn-save {
+      flex: 1;
     }
   }
 
