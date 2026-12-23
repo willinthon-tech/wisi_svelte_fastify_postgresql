@@ -11,13 +11,13 @@
   import { toBackendUrl } from "../../config/api.config.js";
 
   const SUBVISTAS = [
+    { id: "general", label: "General", category: "CONFIG", categoryKey: "config" },
     { id: "rangos", label: "Rangos", category: "BINGO", categoryKey: "libro" },
     { id: "precios", label: "Precios", category: "BINGO", categoryKey: "precios" },
-    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" },
-    { id: "general", label: "General", category: "CONFIG", categoryKey: "config" }
+    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" }
   ];
 
-  let activeSubvista = "rangos";
+  let activeSubvista = "general";
   let selectedSalaUuid = "";
   let isSalaDropdownOpen = false;
   let salaSearch = "";
