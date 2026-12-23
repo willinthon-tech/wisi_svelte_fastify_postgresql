@@ -53,6 +53,7 @@ import {
   getLibrosBingoModel, getLibroBingoByIdModel, getLibrosBingoFilterOptionsModel, createLibroBingoModel, updateLibroBingoModel, deleteLibroBingoModel,
   getRangosBingoModel, createRangoBingoModel, updateRangoBingoModel, deleteRangoBingoModel,
   getValoresCartonesModel, createValorCartonModel, updateValorCartonModel, deleteValorCartonModel,
+  getPreciosBingoModel, createPrecioBingoModel, updatePrecioBingoModel, deletePrecioBingoModel,
   getConfiguracionBingoModel, upsertConfiguracionBingoModel,
   getSubeYBajaLibroBingoModel, createSubeYBajaLibroBingoModel, updateSubeYBajaLibroBingoModel, deleteSubeYBajaLibroBingoModel,
   getDeltaSyncModel
@@ -2222,6 +2223,50 @@ export async function deleteValorCarton(request, reply) {
     const { id } = request.params;
     const result = await deleteValorCartonModel(id);
     try { broadcastMasterSync('valores_cartones', 'delete', { id }); } catch (e) {}
+    return reply.send(result);
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function getPreciosBingo(request, reply) {
+  try {
+    const result = await getPreciosBingoModel(request.query || {});
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function createPrecioBingo(request, reply) {
+  try {
+    const data = parseBody(request.body);
+    const result = await createPrecioBingoModel(data);
+    try { broadcastMasterSync('precios_bingo', 'create', result); } catch (e) {}
+    return reply.status(201).send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function updatePrecioBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const data = parseBody(request.body);
+    const result = await updatePrecioBingoModel(id, data);
+    try { broadcastMasterSync('precios_bingo', 'update', result); } catch (e) {}
+    return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function deletePrecioBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const result = await deletePrecioBingoModel(id);
+    try { broadcastMasterSync('precios_bingo', 'delete', { id }); } catch (e) {}
     return reply.send(result);
   } catch (err) {
     return reply.status(400).send({ success: false, error: err.message });

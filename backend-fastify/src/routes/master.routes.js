@@ -38,6 +38,7 @@ import {
   getLibrosBingo, getLibroBingoById, getLibrosBingoFilterOptions, createLibroBingo, updateLibroBingo, deleteLibroBingo,
   getRangosBingo, createRangoBingo, updateRangoBingo, deleteRangoBingo,
   getValoresCartones, createValorCarton, updateValorCarton, deleteValorCarton,
+  getPreciosBingo, createPrecioBingo, updatePrecioBingo, deletePrecioBingo,
   getConfiguracionBingo, saveConfiguracionBingo,
   getSubeYBajaLibroBingo, createSubeYBajaLibroBingo, updateSubeYBajaLibroBingo, deleteSubeYBajaLibroBingo,
   getLibroDropMesas, createLibroDropMesa, deleteLibroDropMesa,
@@ -312,6 +313,15 @@ export default async function masterRoutes(fastify, options) {
   fastify.put('/api/master/valores-cartones/:id', updateValorCarton);
   fastify.delete('/master/valores-cartones/:id', deleteValorCarton);
   fastify.delete('/api/master/valores-cartones/:id', deleteValorCarton);
+
+  fastify.get('/master/precios-bingo', getPreciosBingo);
+  fastify.get('/api/master/precios-bingo', getPreciosBingo);
+  fastify.post('/master/precios-bingo', createPrecioBingo);
+  fastify.post('/api/master/precios-bingo', createPrecioBingo);
+  fastify.put('/master/precios-bingo/:id', updatePrecioBingo);
+  fastify.put('/api/master/precios-bingo/:id', updatePrecioBingo);
+  fastify.delete('/master/precios-bingo/:id', deletePrecioBingo);
+  fastify.delete('/api/master/precios-bingo/:id', deletePrecioBingo);
 
   fastify.get('/master/configuracion-bingo', getConfiguracionBingo);
   fastify.get('/api/master/configuracion-bingo', getConfiguracionBingo);

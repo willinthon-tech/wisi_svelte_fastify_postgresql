@@ -1313,7 +1313,7 @@
                 {/if}
               {:else}
                 <div class="no-rangos-hint">
-                  No hay precios de cartones configurados. Créalos en <b>Bingo → Configuracion → Precios</b>.
+                  No hay valores de cartones configurados. Créalos en <b>Bingo → Configuracion → Valores</b>.
                 </div>
               {/if}
             </div>

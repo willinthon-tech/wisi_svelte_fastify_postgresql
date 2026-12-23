@@ -468,12 +468,28 @@ export async function initDb() {
       await sql`CREATE INDEX IF NOT EXISTS rangos_bingo_sala_uuid_idx ON rangos_bingo (sala_uuid);`;
 
       await sql`
+        CREATE TABLE IF NOT EXISTS precios_bingo (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          precio NUMERIC NOT NULL DEFAULT 0,
+          modo_precio VARCHAR(20) NOT NULL DEFAULT 'carton',
+          sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
+          active INTEGER DEFAULT 1,
+          is_deleted BOOLEAN DEFAULT false,
+          deleted_at TIMESTAMPTZ DEFAULT NULL,
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS precios_bingo_sala_uuid_idx ON precios_bingo (sala_uuid);`;
+
+      await sql`
         CREATE TABLE IF NOT EXISTS valores_cartones (
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           nombre VARCHAR(255) NOT NULL,
           valor_real NUMERIC NOT NULL DEFAULT 0,
           valor_alka NUMERIC NOT NULL DEFAULT 0,
-          modo_precio VARCHAR(20) NOT NULL DEFAULT 'carton',
+          precio_real_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL,
+          precio_alka_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL,
           color VARCHAR(20) DEFAULT '#3b82f6',
           inicio_editable BOOLEAN NOT NULL DEFAULT false,
           sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
@@ -486,10 +502,13 @@ export async function initDb() {
       `;
       await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS color VARCHAR(20) DEFAULT '#3b82f6';`;
       await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS inicio_editable BOOLEAN NOT NULL DEFAULT false;`;
-      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS modo_precio VARCHAR(20) NOT NULL DEFAULT 'carton';`;
+      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS precio_real_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL;`;
+      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS precio_alka_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL;`;
       await sql`ALTER TABLE valores_cartones ALTER COLUMN valor_real TYPE NUMERIC;`;
       await sql`ALTER TABLE valores_cartones ALTER COLUMN valor_alka TYPE NUMERIC;`;
       await sql`CREATE INDEX IF NOT EXISTS valores_cartones_sala_uuid_idx ON valores_cartones (sala_uuid);`;
+      await sql`CREATE INDEX IF NOT EXISTS valores_cartones_precio_real_idx ON valores_cartones (precio_real_uuid);`;
+      await sql`CREATE INDEX IF NOT EXISTS valores_cartones_precio_alka_idx ON valores_cartones (precio_alka_uuid);`;
 
       await sql`
         CREATE TABLE IF NOT EXISTS configuracion_bingo (

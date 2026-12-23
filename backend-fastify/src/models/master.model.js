@@ -9789,6 +9789,205 @@ export async function upsertConfiguracionBingoModel(data) {
   return item;
 }
 
+// ==========================================
+// --- PRECIOS DE BINGO (CATÁLOGO POR SALA) ---
+// ==========================================
+
+export async function getPreciosBingoModel(params = {}) {
+  const salaUuid = String(params.sala_uuid || params.sala_id || '').trim();
+  const userSalaIds = toUuidArray(params.user_sala_ids || params.user_sala_uuids || params.userSalaIds);
+
+  if (!isPgConnected || !sql) {
+    let list = inMemoryData.precios_bingo || [];
+    if (salaUuid) list = list.filter((x) => String(x.sala_uuid) === salaUuid);
+    return { success: true, data: list, total: list.length };
+  }
+
+  try {
+    const conds = [sql`COALESCE(pb.is_deleted, false) = false`];
+    if (salaUuid && isUuid(salaUuid)) {
+      conds.push(sql`pb.sala_uuid = ${salaUuid}::uuid`);
+    }
+    if (userSalaIds.length > 0) {
+      conds.push(sql`pb.sala_uuid = ANY(${userSalaIds})`);
+    }
+
+    const where = sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}`;
+    const data = await sql`
+      SELECT
+        pb.uuid,
+        pb.uuid AS id,
+        pb.precio,
+        COALESCE(pb.modo_precio, 'carton') AS modo_precio,
+        pb.sala_uuid,
+        pb.sala_uuid AS sala_id,
+        s.nombre AS sala_nombre,
+        COALESCE(pb.active, 1) AS active,
+        pb.created_at,
+        pb.updated_at
+      FROM precios_bingo pb
+      LEFT JOIN salas s ON pb.sala_uuid = s.uuid
+      ${where}
+      ORDER BY pb.precio ASC, pb.created_at ASC
+    `;
+    return { success: true, data, total: data.length };
+  } catch (err) {
+    if (err?.code === '42P01') {
+      return { success: true, data: [], total: 0 };
+    }
+    throw err;
+  }
+}
+
+export async function createPrecioBingoModel(data) {
+  const salaIdRaw = data.sala_uuid || data.sala_id;
+  if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) {
+    throw new Error('Debe seleccionar una sala válida');
+  }
+  const targetSalaUuid = String(salaIdRaw).trim();
+
+  const rawPrecioStr = data.precio !== undefined && data.precio !== null && String(data.precio).trim() !== ''
+    ? String(data.precio).trim()
+    : '';
+  if (!rawPrecioStr) throw new Error('El precio es obligatorio');
+  const precioNum = Number(rawPrecioStr);
+  if (Number.isNaN(precioNum) || precioNum < 0) throw new Error('Precio inválido');
+
+  const modoPrecio = String(data.modo_precio || 'carton').trim().toLowerCase() === 'serie' ? 'serie' : 'carton';
+  const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+
+  if (isPgConnected && sql) {
+    try {
+      const cfg = await getConfiguracionBingoModel({ sala_uuid: targetSalaUuid });
+      if (cfg?.data && cfg.data.permitir_precio_cero === false && precioNum <= 0) {
+        throw new Error('El precio 0 no está permitido según la configuración general de esta sala');
+      }
+    } catch (eCfg) {
+      if (eCfg?.message?.includes('precio 0')) throw eCfg;
+    }
+
+    const dup = await sql`
+      SELECT uuid FROM precios_bingo
+      WHERE sala_uuid = ${targetSalaUuid}::uuid
+        AND precio = ${rawPrecioStr}::numeric
+        AND COALESCE(is_deleted, false) = false
+      LIMIT 1
+    `;
+    if (dup.length > 0) {
+      throw new Error('Ya existe ese mismo precio registrado en esta sala');
+    }
+
+    const rows = await sql`
+      INSERT INTO precios_bingo (uuid, precio, modo_precio, sala_uuid)
+      VALUES (${newUuid}::uuid, ${rawPrecioStr}::numeric, ${modoPrecio}, ${targetSalaUuid}::uuid)
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const created = rows[0];
+    if (created) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${targetSalaUuid}::uuid LIMIT 1`;
+      if (salaRows[0]) created.sala_nombre = salaRows[0].nombre;
+    }
+    return created;
+  }
+
+  const item = {
+    id: newUuid,
+    uuid: newUuid,
+    precio: precioNum,
+    modo_precio: modoPrecio,
+    sala_uuid: targetSalaUuid,
+    sala_id: targetSalaUuid,
+    active: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+  inMemoryData.precios_bingo = inMemoryData.precios_bingo || [];
+  inMemoryData.precios_bingo.push(item);
+  return item;
+}
+
+export async function updatePrecioBingoModel(id, data) {
+  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de precio inválido');
+  const targetUuid = String(id).trim();
+
+  const rawPrecioStr = data.precio !== undefined && data.precio !== null && String(data.precio).trim() !== ''
+    ? String(data.precio).trim()
+    : null;
+  const precioNum = rawPrecioStr !== null ? Number(rawPrecioStr) : null;
+  if (precioNum !== null && (Number.isNaN(precioNum) || precioNum < 0)) throw new Error('Precio inválido');
+
+  const modoPrecio = data.modo_precio !== undefined
+    ? (String(data.modo_precio || 'carton').trim().toLowerCase() === 'serie' ? 'serie' : 'carton')
+    : null;
+
+  if (isPgConnected && sql) {
+    const cur = await sql`SELECT sala_uuid FROM precios_bingo WHERE uuid = ${targetUuid}::uuid LIMIT 1`;
+    const checkSalaUuid = cur[0]?.sala_uuid || null;
+
+    if (checkSalaUuid && precioNum !== null) {
+      try {
+        const cfg = await getConfiguracionBingoModel({ sala_uuid: checkSalaUuid });
+        if (cfg?.data && cfg.data.permitir_precio_cero === false && precioNum <= 0) {
+          throw new Error('El precio 0 no está permitido según la configuración general de esta sala');
+        }
+      } catch (eCfg) {
+        if (eCfg?.message?.includes('precio 0')) throw eCfg;
+      }
+
+      const dup = await sql`
+        SELECT uuid FROM precios_bingo
+        WHERE sala_uuid = ${checkSalaUuid}::uuid
+          AND precio = ${rawPrecioStr}::numeric
+          AND uuid != ${targetUuid}::uuid
+          AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (dup.length > 0) {
+        throw new Error('Ya existe otro registro con ese mismo precio en esta sala');
+      }
+    }
+
+    const rows = await sql`
+      UPDATE precios_bingo
+      SET
+        precio = ${rawPrecioStr !== null ? sql`${rawPrecioStr}::numeric` : sql`precio`},
+        modo_precio = COALESCE(${modoPrecio}, modo_precio),
+        updated_at = CURRENT_TIMESTAMP
+      WHERE uuid = ${targetUuid}::uuid
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const updated = rows[0];
+
+    // Sincronizar automáticamente los valores_cartones enlazados a este precio
+    if (updated && rawPrecioStr !== null) {
+      try {
+        await sql`
+          UPDATE valores_cartones
+          SET valor_real = ${rawPrecioStr}::numeric, updated_at = CURRENT_TIMESTAMP
+          WHERE precio_real_uuid = ${targetUuid}::uuid
+        `;
+        await sql`
+          UPDATE valores_cartones
+          SET valor_alka = ${rawPrecioStr}::numeric, updated_at = CURRENT_TIMESTAMP
+          WHERE precio_alka_uuid = ${targetUuid}::uuid
+        `;
+      } catch (eSync) {}
+    }
+
+    if (updated && updated.sala_uuid) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
+      if (salaRows[0]) updated.sala_nombre = salaRows[0].nombre;
+    }
+    return updated;
+  }
+
+  return null;
+}
+
+export async function deletePrecioBingoModel(id) {
+  return await deleteEntityDynamic('precios_bingo', 'precio', id);
+}
+
 export async function getValoresCartonesModel(params = {}) {
   const salaUuid = (params.sala_uuid || params.sala_id || '').trim();
   const userSalaIds = toUuidArray(params.user_sala_ids || params.user_sala_uuids || params.userSalaIds);
@@ -9813,65 +10012,113 @@ export async function getValoresCartonesModel(params = {}) {
   }
 
   const where = sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}`;
-  const data = await sql`
-    SELECT
-      vc.uuid,
-      vc.uuid AS id,
-      vc.nombre,
-      vc.valor_real,
-      vc.valor_alka,
-      COALESCE(vc.modo_precio, 'carton') AS modo_precio,
-      COALESCE(vc.color, '#3b82f6') AS color,
-      COALESCE(vc.inicio_editable, false) AS inicio_editable,
-      vc.sala_uuid,
-      vc.sala_uuid AS sala_id,
-      s.nombre AS sala_nombre,
-      COALESCE(vc.active, 1) AS active,
-      vc.created_at,
-      vc.updated_at
-    FROM valores_cartones vc
-    LEFT JOIN salas s ON vc.sala_uuid = s.uuid
-    ${where}
-    ORDER BY vc.nombre ASC, vc.created_at ASC
-  `;
-
-  return { success: true, data, total: data.length };
+  try {
+    const data = await sql`
+      SELECT
+        vc.uuid,
+        vc.uuid AS id,
+        vc.nombre,
+        COALESCE(pr.precio, vc.valor_real) AS valor_real,
+        COALESCE(pa.precio, vc.valor_alka) AS valor_alka,
+        vc.precio_real_uuid,
+        vc.precio_alka_uuid,
+        pr.modo_precio AS precio_real_modo,
+        pa.modo_precio AS precio_alka_modo,
+        COALESCE(vc.color, '#3b82f6') AS color,
+        COALESCE(vc.inicio_editable, false) AS inicio_editable,
+        vc.sala_uuid,
+        vc.sala_uuid AS sala_id,
+        s.nombre AS sala_nombre,
+        COALESCE(vc.active, 1) AS active,
+        vc.created_at,
+        vc.updated_at
+      FROM valores_cartones vc
+      LEFT JOIN salas s ON vc.sala_uuid = s.uuid
+      LEFT JOIN precios_bingo pr ON vc.precio_real_uuid = pr.uuid AND COALESCE(pr.is_deleted, false) = false
+      LEFT JOIN precios_bingo pa ON vc.precio_alka_uuid = pa.uuid AND COALESCE(pa.is_deleted, false) = false
+      ${where}
+      ORDER BY vc.nombre ASC, vc.created_at ASC
+    `;
+    return { success: true, data, total: data.length };
+  } catch (err) {
+    if (err?.code === '42P01' || err?.code === '42703') {
+      const data = await sql`
+        SELECT
+          vc.uuid,
+          vc.uuid AS id,
+          vc.nombre,
+          vc.valor_real,
+          vc.valor_alka,
+          COALESCE(vc.color, '#3b82f6') AS color,
+          COALESCE(vc.inicio_editable, false) AS inicio_editable,
+          vc.sala_uuid,
+          vc.sala_uuid AS sala_id,
+          s.nombre AS sala_nombre,
+          COALESCE(vc.active, 1) AS active,
+          vc.created_at,
+          vc.updated_at
+        FROM valores_cartones vc
+        LEFT JOIN salas s ON vc.sala_uuid = s.uuid
+        ${where}
+        ORDER BY vc.nombre ASC, vc.created_at ASC
+      `;
+      return { success: true, data, total: data.length };
+    }
+    throw err;
+  }
 }
 
 export async function createValorCartonModel(data) {
   const cleanNombre = String(data.nombre || '').trim();
-  if (!cleanNombre) throw new Error('El nombre del precio de cartón es obligatorio');
+  if (!cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
   const salaIdRaw = data.sala_uuid || data.sala_id;
   if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) throw new Error('Debe seleccionar una sala válida');
   const targetSalaUuid = String(salaIdRaw).trim();
 
+  const precioRealUuid = (data.precio_real_uuid && isUuid(String(data.precio_real_uuid).trim()))
+    ? String(data.precio_real_uuid).trim()
+    : null;
+  const precioAlkaUuid = (data.precio_alka_uuid && isUuid(String(data.precio_alka_uuid).trim()))
+    ? String(data.precio_alka_uuid).trim()
+    : null;
+
   // Conservar TODOS los decimales exactos sin redondear
-  const rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
+  let rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
     ? String(data.valor_real).trim()
     : '0';
-  const rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
+  let rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
     ? String(data.valor_alka).trim()
     : '0';
-  const valorRealNum = Number(rawRealStr);
-  const valorAlkaNum = Number(rawAlkaStr);
-  if (Number.isNaN(valorRealNum) || valorRealNum < 0) throw new Error('Valor real inválido');
-  if (Number.isNaN(valorAlkaNum) || valorAlkaNum < 0) throw new Error('Valor Alt + K inválido');
 
-  const modoPrecio = String(data.modo_precio || 'carton').trim().toLowerCase() === 'serie' ? 'serie' : 'carton';
   const cleanColor = String(data.color || '#3b82f6').trim() || '#3b82f6';
   const inicioEditable = Boolean(data.inicio_editable);
   const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
 
   if (isPgConnected && sql) {
-    // Validar política permitir_precio_cero de la sala
-    try {
-      const cfg = await getConfiguracionBingoModel({ sala_uuid: targetSalaUuid });
-      if (cfg?.data && cfg.data.permitir_precio_cero === false && valorRealNum <= 0) {
-        throw new Error('El precio 0 no está permitido según la configuración general de esta sala');
-      }
-    } catch (eCfg) {
-      if (eCfg?.message?.includes('precio 0')) throw eCfg;
+    // Resolver precios exactos desde precios_bingo si vienen enlazados por UUID
+    if (precioRealUuid) {
+      const pRows = await sql`
+        SELECT precio FROM precios_bingo
+        WHERE uuid = ${precioRealUuid}::uuid AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (pRows.length === 0) throw new Error('El Precio Real seleccionado no existe');
+      rawRealStr = String(pRows[0].precio);
     }
+    if (precioAlkaUuid) {
+      const pRows = await sql`
+        SELECT precio FROM precios_bingo
+        WHERE uuid = ${precioAlkaUuid}::uuid AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (pRows.length === 0) throw new Error('El Precio Alt + K seleccionado no existe');
+      rawAlkaStr = String(pRows[0].precio);
+    }
+
+    const valorRealNum = Number(rawRealStr);
+    const valorAlkaNum = Number(rawAlkaStr);
+    if (Number.isNaN(valorRealNum) || valorRealNum < 0) throw new Error('Valor real inválido');
+    if (Number.isNaN(valorAlkaNum) || valorAlkaNum < 0) throw new Error('Valor Alt + K inválido');
 
     const dup = await sql`
       SELECT uuid FROM valores_cartones
@@ -9881,12 +10128,24 @@ export async function createValorCartonModel(data) {
       LIMIT 1
     `;
     if (dup.length > 0) {
-      throw new Error(`Ya existe un precio llamado "${cleanNombre}" en esta sala`);
+      throw new Error(`Ya existe un valor llamado "${cleanNombre}" en esta sala`);
     }
 
     const rows = await sql`
-      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, modo_precio, color, inicio_editable, sala_uuid)
-      VALUES (${newUuid}::uuid, ${cleanNombre}, ${rawRealStr}::numeric, ${rawAlkaStr}::numeric, ${modoPrecio}, ${cleanColor}, ${inicioEditable}, ${targetSalaUuid}::uuid)
+      INSERT INTO valores_cartones (
+        uuid, nombre, valor_real, valor_alka, precio_real_uuid, precio_alka_uuid, color, inicio_editable, sala_uuid
+      )
+      VALUES (
+        ${newUuid}::uuid,
+        ${cleanNombre},
+        ${rawRealStr}::numeric,
+        ${rawAlkaStr}::numeric,
+        ${precioRealUuid ? sql`${precioRealUuid}::uuid` : sql`NULL`},
+        ${precioAlkaUuid ? sql`${precioAlkaUuid}::uuid` : sql`NULL`},
+        ${cleanColor},
+        ${inicioEditable},
+        ${targetSalaUuid}::uuid
+      )
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
     const created = rows[0];
@@ -9901,9 +10160,10 @@ export async function createValorCartonModel(data) {
     id: newUuid,
     uuid: newUuid,
     nombre: cleanNombre,
-    valor_real: valorRealNum,
-    valor_alka: valorAlkaNum,
-    modo_precio: modoPrecio,
+    valor_real: Number(rawRealStr),
+    valor_alka: Number(rawAlkaStr),
+    precio_real_uuid: precioRealUuid,
+    precio_alka_uuid: precioAlkaUuid,
     color: cleanColor,
     inicio_editable: inicioEditable,
     sala_uuid: targetSalaUuid,
@@ -9918,46 +10178,61 @@ export async function createValorCartonModel(data) {
 }
 
 export async function updateValorCartonModel(id, data) {
-  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de precio inválido');
+  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de valor inválido');
   const targetUuid = String(id).trim();
   const cleanNombre = data.nombre !== undefined ? String(data.nombre).trim() : null;
-  if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del precio de cartón es obligatorio');
+  if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
 
-  const rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
+  const hasPrecioRealField = Object.prototype.hasOwnProperty.call(data, 'precio_real_uuid');
+  const hasPrecioAlkaField = Object.prototype.hasOwnProperty.call(data, 'precio_alka_uuid');
+  const precioRealUuid = hasPrecioRealField
+    ? ((data.precio_real_uuid && isUuid(String(data.precio_real_uuid).trim())) ? String(data.precio_real_uuid).trim() : null)
+    : undefined;
+  const precioAlkaUuid = hasPrecioAlkaField
+    ? ((data.precio_alka_uuid && isUuid(String(data.precio_alka_uuid).trim())) ? String(data.precio_alka_uuid).trim() : null)
+    : undefined;
+
+  let rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
     ? String(data.valor_real).trim()
     : null;
-  const rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
+  let rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
     ? String(data.valor_alka).trim()
     : null;
-  const valorRealNum = rawRealStr !== null ? Number(rawRealStr) : null;
-  const valorAlkaNum = rawAlkaStr !== null ? Number(rawAlkaStr) : null;
-  if (valorRealNum !== null && (Number.isNaN(valorRealNum) || valorRealNum < 0)) throw new Error('Valor real inválido');
-  if (valorAlkaNum !== null && (Number.isNaN(valorAlkaNum) || valorAlkaNum < 0)) throw new Error('Valor Alt + K inválido');
 
-  const modoPrecio = data.modo_precio !== undefined
-    ? (String(data.modo_precio || 'carton').trim().toLowerCase() === 'serie' ? 'serie' : 'carton')
-    : null;
   const cleanColor = data.color !== undefined && String(data.color).trim() ? String(data.color).trim() : null;
   const inicioEditable = data.inicio_editable !== undefined ? Boolean(data.inicio_editable) : null;
   const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
   const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
 
   if (isPgConnected && sql) {
+    if (precioRealUuid) {
+      const pRows = await sql`
+        SELECT precio FROM precios_bingo
+        WHERE uuid = ${precioRealUuid}::uuid AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (pRows.length === 0) throw new Error('El Precio Real seleccionado no existe');
+      rawRealStr = String(pRows[0].precio);
+    }
+    if (precioAlkaUuid) {
+      const pRows = await sql`
+        SELECT precio FROM precios_bingo
+        WHERE uuid = ${precioAlkaUuid}::uuid AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (pRows.length === 0) throw new Error('El Precio Alt + K seleccionado no existe');
+      rawAlkaStr = String(pRows[0].precio);
+    } else if (hasPrecioAlkaField && precioAlkaUuid === null && rawAlkaStr === null) {
+      rawAlkaStr = '0';
+    }
+
+    if (rawRealStr !== null && (Number.isNaN(Number(rawRealStr)) || Number(rawRealStr) < 0)) throw new Error('Valor real inválido');
+    if (rawAlkaStr !== null && (Number.isNaN(Number(rawAlkaStr)) || Number(rawAlkaStr) < 0)) throw new Error('Valor Alt + K inválido');
+
     let checkSalaUuid = targetSalaUuid;
     if (!checkSalaUuid) {
       const cur = await sql`SELECT sala_uuid FROM valores_cartones WHERE uuid = ${targetUuid}::uuid LIMIT 1`;
       if (cur[0]) checkSalaUuid = cur[0].sala_uuid;
-    }
-
-    if (checkSalaUuid && valorRealNum !== null) {
-      try {
-        const cfg = await getConfiguracionBingoModel({ sala_uuid: checkSalaUuid });
-        if (cfg?.data && cfg.data.permitir_precio_cero === false && valorRealNum <= 0) {
-          throw new Error('El precio 0 no está permitido según la configuración general de esta sala');
-        }
-      } catch (eCfg) {
-        if (eCfg?.message?.includes('precio 0')) throw eCfg;
-      }
     }
 
     if (cleanNombre && checkSalaUuid) {
@@ -9970,7 +10245,7 @@ export async function updateValorCartonModel(id, data) {
         LIMIT 1
       `;
       if (dup.length > 0) {
-        throw new Error(`Ya existe otro precio llamado "${cleanNombre}" en esta sala`);
+        throw new Error(`Ya existe otro valor llamado "${cleanNombre}" en esta sala`);
       }
     }
 
@@ -9980,7 +10255,8 @@ export async function updateValorCartonModel(id, data) {
         nombre = COALESCE(${cleanNombre}, nombre),
         valor_real = ${rawRealStr !== null ? sql`${rawRealStr}::numeric` : sql`valor_real`},
         valor_alka = ${rawAlkaStr !== null ? sql`${rawAlkaStr}::numeric` : sql`valor_alka`},
-        modo_precio = COALESCE(${modoPrecio}, modo_precio),
+        precio_real_uuid = ${hasPrecioRealField ? (precioRealUuid ? sql`${precioRealUuid}::uuid` : sql`NULL`) : sql`precio_real_uuid`},
+        precio_alka_uuid = ${hasPrecioAlkaField ? (precioAlkaUuid ? sql`${precioAlkaUuid}::uuid` : sql`NULL`) : sql`precio_alka_uuid`},
         color = COALESCE(${cleanColor}, color),
         inicio_editable = COALESCE(${inicioEditable}, inicio_editable),
         sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
