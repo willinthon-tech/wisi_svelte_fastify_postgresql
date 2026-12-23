@@ -12,7 +12,8 @@
 
   const SUBVISTAS = [
     { id: "rangos", label: "Rangos", category: "BINGO", categoryKey: "libro" },
-    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" }
+    { id: "precios", label: "Precios", category: "CARTONES", categoryKey: "mesas" },
+    { id: "general", label: "General", category: "CONFIG", categoryKey: "config" }
   ];
 
   let activeSubvista = "rangos";
@@ -139,7 +140,19 @@
   let editingRangoUuid = null;
   let deletingRangoUuid = null;
 
-  // Estado Valores de Cartones
+  // Estado Configuración General de Bingo (por sala)
+  let configGeneral = {
+    cartones_por_serie: 6,
+    decimales_visuales: 2,
+    permitir_precio_cero: true
+  };
+  let loadingConfig = false;
+  let savingConfig = false;
+  let formCartonesPorSerie = "6";
+  let formDecimalesVisuales = "2";
+  let formPermitirPrecioCero = true;
+
+  // Estado Precios de Cartones (tabla valores_cartones)
   const COLOR_PRESETS = [
     "#3b82f6",
     "#1d4ed8",
@@ -155,6 +168,7 @@
   let loadingValores = false;
   let savingValor = false;
   let valorNombre = "";
+  let valorModoPrecio = "carton"; // 'carton' | 'serie'
   let valorReal = "";
   let valorAlka = "";
   let valorColor = "#3b82f6";
@@ -162,9 +176,47 @@
   let editingValorUuid = null;
   let deletingValorUuid = null;
 
+  $: cartonesPorSerie = Math.max(1, Math.trunc(Number(configGeneral?.cartones_por_serie || 6)));
+  $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configGeneral?.decimales_visuales ?? 2))));
+  $: permitirPrecioCero = configGeneral?.permitir_precio_cero !== false;
+
+  // Cálculo exacto en vivo para el formulario de Precios (sin truncar decimales)
+  $: rawInputRealNum = valorReal === "" || valorReal === null ? 0 : Number(valorReal);
+  $: rawInputAlkaNum = valorAlka === "" || valorAlka === null ? 0 : Number(valorAlka);
+  $: computedRealPerCarton = Number.isNaN(rawInputRealNum)
+    ? NaN
+    : valorModoPrecio === "serie"
+      ? rawInputRealNum / cartonesPorSerie
+      : rawInputRealNum;
+  $: computedAlkaPerCarton = Number.isNaN(rawInputAlkaNum)
+    ? NaN
+    : valorModoPrecio === "serie"
+      ? rawInputAlkaNum / cartonesPorSerie
+      : rawInputAlkaNum;
+  $: isZeroPriceBlocked = !permitirPrecioCero && !Number.isNaN(computedRealPerCarton) && computedRealPerCarton <= 0;
+
+  // Ejemplo en vivo para la vista General
+  $: previewGeneralCartones = Math.max(1, Math.trunc(Number(formCartonesPorSerie || 6)));
+  $: previewGeneralDecimales = Math.min(6, Math.max(0, Math.trunc(Number(formDecimalesVisuales ?? 2))));
+  $: previewGeneralEjemploPorCarton = 7 / previewGeneralCartones;
+
+  function formatExactDecimal(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "0";
+    return String(n);
+  }
+
+  function formatSerieFromCarton(perCartonVal, cps) {
+    const n = Number(perCartonVal ?? 0) * Math.max(1, Number(cps || 6));
+    if (!Number.isFinite(n)) return "0";
+    // Eliminar ruido flotante mínimo (ej. 6.999999999999999 -> 7) manteniendo decimales reales
+    const cleaned = Number(n.toPrecision(12));
+    return String(cleaned);
+  }
+
   function getInitialChar(name) {
     const clean = String(name || "").trim();
-    return clean ? clean.charAt(0).toUpperCase() : "V";
+    return clean ? clean.charAt(0).toUpperCase() : "P";
   }
 
   let lastLoadedSala = "";
@@ -197,6 +249,7 @@
     editingRangoUuid = null;
     deletingRangoUuid = null;
     valorNombre = "";
+    valorModoPrecio = "carton";
     valorReal = "";
     valorAlka = "";
     valorColor = "#3b82f6";
@@ -207,7 +260,82 @@
 
   async function loadSalaConfig(salaUuid) {
     if (!salaUuid) return;
-    await Promise.all([loadRangos(salaUuid), loadValores(salaUuid)]);
+    await Promise.all([loadConfigGeneral(salaUuid), loadRangos(salaUuid), loadValores(salaUuid)]);
+  }
+
+  async function loadConfigGeneral(salaUuid = selectedSalaUuid) {
+    if (!salaUuid) return;
+    loadingConfig = true;
+    try {
+      const res = await fetch(toBackendUrl(`/api/master/configuracion-bingo?sala_uuid=${encodeURIComponent(salaUuid)}`));
+      const json = await res.json();
+      const d = (res.ok && json?.success && json?.data) ? json.data : null;
+      configGeneral = {
+        cartones_por_serie: Math.max(1, Math.trunc(Number(d?.cartones_por_serie ?? 6))),
+        decimales_visuales: Math.min(6, Math.max(0, Math.trunc(Number(d?.decimales_visuales ?? 2)))),
+        permitir_precio_cero: d?.permitir_precio_cero !== undefined ? Boolean(d.permitir_precio_cero) : true
+      };
+    } catch (err) {
+      console.warn("Error cargando configuracion_bingo:", err);
+      configGeneral = { cartones_por_serie: 6, decimales_visuales: 2, permitir_precio_cero: true };
+    } finally {
+      formCartonesPorSerie = String(configGeneral.cartones_por_serie);
+      formDecimalesVisuales = String(configGeneral.decimales_visuales);
+      formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
+      loadingConfig = false;
+    }
+  }
+
+  async function handleSubmitConfigGeneral() {
+    if (!selectedSalaUuid) {
+      triggerToast("Seleccione una sala primero", "warning");
+      return;
+    }
+    if (!canAdd && !canEdit) {
+      triggerToast("No tienes permiso para modificar la configuración", "warning");
+      return;
+    }
+    const cps = Math.trunc(Number(formCartonesPorSerie));
+    const dec = Math.trunc(Number(formDecimalesVisuales));
+    if (Number.isNaN(cps) || cps < 1 || cps > 1000) {
+      triggerToast("La cantidad de cartones por serie debe ser un entero mayor o igual a 1", "warning");
+      return;
+    }
+    if (Number.isNaN(dec) || dec < 0 || dec > 6) {
+      triggerToast("Los decimales visuales deben estar entre 0 y 6", "warning");
+      return;
+    }
+
+    savingConfig = true;
+    try {
+      const res = await fetch(toBackendUrl("/api/master/configuracion-bingo"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sala_uuid: selectedSalaUuid,
+          cartones_por_serie: cps,
+          decimales_visuales: dec,
+          permitir_precio_cero: Boolean(formPermitirPrecioCero)
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || "No se pudo guardar la configuración general");
+      }
+      configGeneral = {
+        cartones_por_serie: Number(json.data?.cartones_por_serie ?? cps),
+        decimales_visuales: Number(json.data?.decimales_visuales ?? dec),
+        permitir_precio_cero: json.data?.permitir_precio_cero !== undefined ? Boolean(json.data.permitir_precio_cero) : Boolean(formPermitirPrecioCero)
+      };
+      formCartonesPorSerie = String(configGeneral.cartones_por_serie);
+      formDecimalesVisuales = String(configGeneral.decimales_visuales);
+      formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
+      triggerToast("Configuración general guardada", "success");
+    } catch (err) {
+      triggerToast(err.message || "Error al guardar configuración general", "error");
+    } finally {
+      savingConfig = false;
+    }
   }
 
   async function loadRangos(salaUuid = selectedSalaUuid) {
@@ -327,7 +455,7 @@
     }
   }
 
-  // --- CRUD VALORES DE CARTONES ---
+  // --- CRUD PRECIOS DE CARTONES (valores_cartones) ---
   async function handleSubmitValor() {
     if (!selectedSalaUuid) {
       triggerToast("Seleccione una sala primero", "warning");
@@ -335,17 +463,19 @@
     }
     const clean = (valorNombre || "").trim();
     if (!clean) {
-      triggerToast("Ingrese el nombre del cartón / valor", "warning");
+      triggerToast("Ingrese el nombre del precio / cartón", "warning");
       return;
     }
-    const numReal = valorReal === "" || valorReal === null ? 0 : Number(valorReal);
-    const numAlka = valorAlka === "" || valorAlka === null ? 0 : Number(valorAlka);
-    if (Number.isNaN(numReal) || numReal < 0) {
+    if (Number.isNaN(computedRealPerCarton) || computedRealPerCarton < 0) {
       triggerToast("El Valor Real debe ser un número válido", "warning");
       return;
     }
-    if (Number.isNaN(numAlka) || numAlka < 0) {
+    if (Number.isNaN(computedAlkaPerCarton) || computedAlkaPerCarton < 0) {
       triggerToast("El Valor Alt + K debe ser un número válido", "warning");
+      return;
+    }
+    if (!permitirPrecioCero && computedRealPerCarton <= 0) {
+      triggerToast("El precio 0 no está permitido en la configuración general de esta sala", "warning");
       return;
     }
     if (editingValorUuid && !canEdit) {
@@ -356,6 +486,14 @@
       triggerToast("No tienes permiso para agregar", "warning");
       return;
     }
+
+    // Conservar todos los decimales exactos como string numérico (sin redondear)
+    const exactRealStr = valorModoPrecio === "serie"
+      ? String(computedRealPerCarton)
+      : (String(valorReal ?? "").trim() || "0");
+    const exactAlkaStr = valorModoPrecio === "serie"
+      ? String(computedAlkaPerCarton)
+      : (String(valorAlka ?? "").trim() || "0");
 
     savingValor = true;
     try {
@@ -369,8 +507,9 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           nombre: clean,
-          valor_real: numReal,
-          valor_alka: numAlka,
+          valor_real: exactRealStr,
+          valor_alka: exactAlkaStr,
+          modo_precio: valorModoPrecio,
           color: valorColor || "#3b82f6",
           inicio_editable: Boolean(valorInicioEditable),
           sala_uuid: selectedSalaUuid
@@ -378,11 +517,12 @@
       });
       const json = await res.json();
       if (!res.ok || !json?.success) {
-        throw new Error(json?.error || "No se pudo guardar el valor");
+        throw new Error(json?.error || "No se pudo guardar el precio");
       }
 
-      triggerToast(editingValorUuid ? "Valor actualizado" : "Valor registrado", "success");
+      triggerToast(editingValorUuid ? "Precio actualizado" : "Precio registrado", "success");
       valorNombre = "";
+      valorModoPrecio = "carton";
       valorReal = "";
       valorAlka = "";
       valorColor = "#3b82f6";
@@ -390,7 +530,7 @@
       editingValorUuid = null;
       await loadValores(selectedSalaUuid);
     } catch (err) {
-      triggerToast(err.message || "Error al guardar valor", "error");
+      triggerToast(err.message || "Error al guardar precio", "error");
     } finally {
       savingValor = false;
     }
@@ -399,8 +539,15 @@
   function startEditValor(item) {
     editingValorUuid = item.uuid || item.id;
     valorNombre = item.nombre || "";
-    valorReal = item.valor_real !== undefined && item.valor_real !== null ? String(item.valor_real) : "0";
-    valorAlka = item.valor_alka !== undefined && item.valor_alka !== null ? String(item.valor_alka) : "0";
+    const mode = String(item.modo_precio || "carton").toLowerCase() === "serie" ? "serie" : "carton";
+    valorModoPrecio = mode;
+    if (mode === "serie") {
+      valorReal = formatSerieFromCarton(item.valor_real, cartonesPorSerie);
+      valorAlka = formatSerieFromCarton(item.valor_alka, cartonesPorSerie);
+    } else {
+      valorReal = item.valor_real !== undefined && item.valor_real !== null ? String(item.valor_real) : "0";
+      valorAlka = item.valor_alka !== undefined && item.valor_alka !== null ? String(item.valor_alka) : "0";
+    }
     valorColor = item.color || "#3b82f6";
     valorInicioEditable = Boolean(item.inicio_editable);
     deletingValorUuid = null;
@@ -409,6 +556,7 @@
   function cancelEditValor() {
     editingValorUuid = null;
     valorNombre = "";
+    valorModoPrecio = "carton";
     valorReal = "";
     valorAlka = "";
     valorColor = "#3b82f6";
@@ -424,21 +572,22 @@
       const res = await fetch(toBackendUrl(`/api/master/valores-cartones/${uuid}`), { method: "DELETE" });
       const json = await res.json();
       if (!res.ok || json?.success === false) {
-        throw new Error(json?.error || json?.message || "No se pudo eliminar el valor");
+        throw new Error(json?.error || json?.message || "No se pudo eliminar el precio");
       }
-      triggerToast("Valor eliminado", "success");
+      triggerToast("Precio eliminado", "success");
       if (editingValorUuid === uuid) cancelEditValor();
       deletingValorUuid = null;
       await loadValores(selectedSalaUuid);
     } catch (err) {
-      triggerToast(err.message || "Error al eliminar valor", "error");
+      triggerToast(err.message || "Error al eliminar precio", "error");
     }
   }
 
-  function formatMoney(val) {
+  function formatMoney(val, dec = decimalesVisuales) {
     const n = Number(val ?? 0);
-    if (Number.isNaN(n)) return "0.00";
-    return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (Number.isNaN(n)) return (0).toFixed(dec);
+    const d = Math.min(6, Math.max(0, Math.trunc(Number(dec ?? 2))));
+    return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
   }
 </script>
 
@@ -669,13 +818,13 @@
           </div>
         </div>
       </div>
-    {:else if activeSubvista === "valores"}
+    {:else if activeSubvista === "precios"}
       <div class="datos-grid">
-        <!-- Tarjeta Izquierda: Formulario de Valores de Cartones -->
+        <!-- Tarjeta Izquierda: Formulario de Precios de Cartones -->
         <div class="card-form-datos">
           <div class="card-title-box">
             <div class="card-title-row">
-              <h2 class="card-title">{editingValorUuid ? "Editar Valor" : "Valores"}</h2>
+              <h2 class="card-title">{editingValorUuid ? "Editar Precio" : "Precios"}</h2>
               {#if editingValorUuid}
                 <span class="editing-pill">Editando</span>
               {/if}
@@ -690,20 +839,56 @@
                 id="valor-carton-nombre"
                 type="text"
                 class="field-input"
-                placeholder="Ej. Cartón Regular, Serie 6..."
+                placeholder="Ej. Cartón Regular, Especial 7$ Serie..."
                 bind:value={valorNombre}
                 disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
               />
             </div>
 
+            <!-- Radio: Modo de definición de precio -->
+            <div class="form-section-box">
+              <span class="field-label">MODO DE PRECIO</span>
+              <div class="modo-precio-radios" role="radiogroup" aria-label="Modo de definición de precio">
+                <label class="radio-card" class:selected={valorModoPrecio === "serie"}>
+                  <input
+                    type="radio"
+                    name="valor-modo-precio"
+                    value="serie"
+                    bind:group={valorModoPrecio}
+                    disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                  />
+                  <span class="radio-card-content">
+                    <span class="radio-card-title">Definir precio de cartón especificando precio de serie</span>
+                    <span class="radio-card-sub">Se divide entre {cartonesPorSerie} {cartonesPorSerie === 1 ? "cartón" : "cartones"} por serie conservando todos los decimales</span>
+                  </span>
+                </label>
+
+                <label class="radio-card" class:selected={valorModoPrecio === "carton"}>
+                  <input
+                    type="radio"
+                    name="valor-modo-precio"
+                    value="carton"
+                    bind:group={valorModoPrecio}
+                    disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                  />
+                  <span class="radio-card-content">
+                    <span class="radio-card-title">Definir precio de cartón directamente</span>
+                    <span class="radio-card-sub">Ingresa directamente el precio individual de cada cartón</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
             <div class="form-section-box">
               <div class="two-col-inputs">
                 <div>
-                  <label class="field-label" for="valor-carton-real">VALOR REAL</label>
+                  <label class="field-label" for="valor-carton-real">
+                    {valorModoPrecio === "serie" ? `PRECIO SERIE REAL (${cartonesPorSerie})` : "VALOR REAL"}
+                  </label>
                   <input
                     id="valor-carton-real"
                     type="number"
-                    step="0.01"
+                    step="any"
                     min="0"
                     class="field-input"
                     placeholder="0.00"
@@ -712,11 +897,13 @@
                   />
                 </div>
                 <div>
-                  <label class="field-label" for="valor-carton-alka">VALOR ALT + K</label>
+                  <label class="field-label" for="valor-carton-alka">
+                    {valorModoPrecio === "serie" ? `PRECIO SERIE ALT + K (${cartonesPorSerie})` : "VALOR ALT + K"}
+                  </label>
                   <input
                     id="valor-carton-alka"
                     type="number"
-                    step="0.01"
+                    step="any"
                     min="0"
                     class="field-input"
                     placeholder="0.00"
@@ -725,6 +912,36 @@
                   />
                 </div>
               </div>
+
+              {#if valorModoPrecio === "serie" && (!Number.isNaN(rawInputRealNum) && rawInputRealNum > 0 || !Number.isNaN(rawInputAlkaNum) && rawInputAlkaNum > 0)}
+                <div class="serie-calc-preview">
+                  <div class="serie-calc-row">
+                    <span class="serie-calc-k">Real / cartón (exacto):</span>
+                    <span class="serie-calc-v">{formatExactDecimal(computedRealPerCarton)}</span>
+                  </div>
+                  <div class="serie-calc-row">
+                    <span class="serie-calc-k">Visual ({decimalesVisuales} dec.):</span>
+                    <span class="serie-calc-v accent-blue">{formatMoney(computedRealPerCarton, decimalesVisuales)}</span>
+                  </div>
+                  <div class="serie-calc-row">
+                    <span class="serie-calc-k">1 Serie ({cartonesPorSerie} × cartón):</span>
+                    <span class="serie-calc-v accent-green">{formatMoney(computedRealPerCarton * cartonesPorSerie, decimalesVisuales)}</span>
+                  </div>
+                  {#if !Number.isNaN(rawInputAlkaNum) && rawInputAlkaNum > 0}
+                    <div class="serie-calc-divider"></div>
+                    <div class="serie-calc-row">
+                      <span class="serie-calc-k">Alt + K / cartón (exacto):</span>
+                      <span class="serie-calc-v">{formatExactDecimal(computedAlkaPerCarton)}</span>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+
+              {#if isZeroPriceBlocked}
+                <div class="zero-price-alert">
+                  Precio 0 bloqueado: activa <b>Permitir precio cero</b> en la pestaña <b>General</b> para registrar precios en 0.
+                </div>
+              {/if}
             </div>
 
             <div class="form-section-box">
@@ -785,9 +1002,9 @@
               <button
                 type="submit"
                 class="btn-primary-save"
-                disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                disabled={savingValor || isZeroPriceBlocked || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
               >
-                {savingValor ? "Guardando..." : editingValorUuid ? "Actualizar Valor" : "Guardar Valor"}
+                {savingValor ? "Guardando..." : editingValorUuid ? "Actualizar Precio" : "Guardar Precio"}
               </button>
               {#if editingValorUuid}
                 <button type="button" class="btn-secondary-cancel" on:click={cancelEditValor}>
@@ -798,13 +1015,13 @@
           </form>
         </div>
 
-        <!-- Columna Derecha: Resumen + Tabla de Valores de Cartones -->
+        <!-- Columna Derecha: Resumen + Tabla de Precios de Cartones -->
         <div class="right-column">
           <div class="top-summary-bar">
             <div class="top-bar-content">
-              <span class="top-bar-title">{selectedSala.nombre} — Valores de Cartones</span>
+              <span class="top-bar-title">{selectedSala.nombre} — Precios de Cartones</span>
               <span class="badge-status {valores.length > 0 ? 'complete' : 'pending'}">
-                {valores.length} {valores.length === 1 ? "Valor" : "Valores"}
+                {valores.length} {valores.length === 1 ? "Precio" : "Precios"}
               </span>
             </div>
           </div>
@@ -826,12 +1043,12 @@
                 <tbody>
                   {#if loadingValores}
                     <tr>
-                      <td colspan="7" class="td-empty">Cargando valores de cartones...</td>
+                      <td colspan="7" class="td-empty">Cargando precios de cartones...</td>
                     </tr>
                   {:else if valores.length === 0}
                     <tr>
                       <td colspan="7" class="td-empty">
-                        No hay valores de cartones registrados para <b>{selectedSala.nombre}</b>.
+                        No hay precios de cartones registrados para <b>{selectedSala.nombre}</b>.
                       </td>
                     </tr>
                   {:else}
@@ -848,9 +1065,28 @@
                             {getInitialChar(item.nombre)}
                           </span>
                         </td>
-                        <td class="td-left td-bold">{item.nombre}</td>
-                        <td class="td-right td-num">{formatMoney(item.valor_real)}</td>
-                        <td class="td-right td-num">{formatMoney(item.valor_alka)}</td>
+                        <td class="td-left td-bold">
+                          <div class="precio-name-cell">
+                            <span>{item.nombre}</span>
+                            {#if item.modo_precio === "serie"}
+                              <span class="modo-serie-badge" title="Definido por precio de serie ({cartonesPorSerie} cartones)">
+                                Serie ({formatSerieFromCarton(item.valor_real, cartonesPorSerie)})
+                              </span>
+                            {/if}
+                          </div>
+                        </td>
+                        <td
+                          class="td-right td-num"
+                          title="Exacto guardado: {formatExactDecimal(item.valor_real)} · 1 Serie ({cartonesPorSerie}): {formatSerieFromCarton(item.valor_real, cartonesPorSerie)}"
+                        >
+                          {formatMoney(item.valor_real, decimalesVisuales)}
+                        </td>
+                        <td
+                          class="td-right td-num"
+                          title="Exacto guardado: {formatExactDecimal(item.valor_alka)} · 1 Serie ({cartonesPorSerie}): {formatSerieFromCarton(item.valor_alka, cartonesPorSerie)}"
+                        >
+                          {formatMoney(item.valor_alka, decimalesVisuales)}
+                        </td>
                         <td class="td-center">
                           {#if item.inicio_editable}
                             <span class="editable-pill yes">Sí</span>
@@ -902,6 +1138,132 @@
                   {/if}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    {:else if activeSubvista === "general"}
+      <div class="datos-grid">
+        <!-- Tarjeta Izquierda: Formulario Configuración General de Bingo -->
+        <div class="card-form-datos">
+          <div class="card-title-box">
+            <div class="card-title-row">
+              <h2 class="card-title">General</h2>
+            </div>
+            <div class="title-underline"></div>
+          </div>
+
+          <form class="datos-form" on:submit|preventDefault={handleSubmitConfigGeneral}>
+            <div class="form-section-box">
+              <label class="field-label" for="cfg-cartones-por-serie">CANTIDAD DE CARTONES POR SERIE</label>
+              <input
+                id="cfg-cartones-por-serie"
+                type="number"
+                step="1"
+                min="1"
+                max="1000"
+                class="field-input"
+                placeholder="6"
+                bind:value={formCartonesPorSerie}
+                disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+              />
+              <span class="field-sub-hint">
+                Cantidad de cartones que conforman 1 serie en <b>{selectedSala.nombre}</b> (por defecto: 6).
+              </span>
+            </div>
+
+            <div class="form-section-box">
+              <label class="field-label" for="cfg-decimales-visuales">DECIMALES VISUALES</label>
+              <input
+                id="cfg-decimales-visuales"
+                type="number"
+                step="1"
+                min="0"
+                max="6"
+                class="field-input"
+                placeholder="2"
+                bind:value={formDecimalesVisuales}
+                disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+              />
+              <span class="field-sub-hint">
+                Solo define cómo se muestran los precios en pantalla y reportes. Los cálculos y la base de datos siempre conservan <b>todos los decimales exactos</b>.
+              </span>
+            </div>
+
+            <div class="form-section-box">
+              <label class="checkbox-field-row" for="cfg-permitir-cero">
+                <input
+                  id="cfg-permitir-cero"
+                  type="checkbox"
+                  class="checkbox-native"
+                  bind:checked={formPermitirPrecioCero}
+                  disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+                />
+                <span class="checkbox-text-stack">
+                  <span class="checkbox-title">PERMITIR PRECIO CERO</span>
+                  <span class="checkbox-hint">Habilita o bloquea guardar precios de cartón con valor Real en 0 (ej. cortesías).</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="form-actions">
+              <button
+                type="submit"
+                class="btn-primary-save"
+                disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+              >
+                {savingConfig ? "Guardando..." : "Guardar Configuración"}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Columna Derecha: Resumen y ejemplo en vivo -->
+        <div class="right-column">
+          <div class="top-summary-bar">
+            <div class="top-bar-content">
+              <span class="top-bar-title">{selectedSala.nombre} — Configuración General</span>
+              <span class="badge-status complete">Activa</span>
+            </div>
+          </div>
+
+          <div class="card-general-summary">
+            <div class="general-kpi-grid">
+              <div class="general-kpi-box">
+                <span class="general-kpi-label">Cartones por Serie</span>
+                <span class="general-kpi-val accent-blue">{cartonesPorSerie}</span>
+              </div>
+              <div class="general-kpi-box">
+                <span class="general-kpi-label">Decimales Visuales</span>
+                <span class="general-kpi-val">{decimalesVisuales}</span>
+              </div>
+              <div class="general-kpi-box">
+                <span class="general-kpi-label">Permitir Precio Cero</span>
+                <span class="general-kpi-val" class:accent-green={permitirPrecioCero} class:accent-red={!permitirPrecioCero}>
+                  {permitirPrecioCero ? "Sí" : "No"}
+                </span>
+              </div>
+            </div>
+
+            <div class="general-example-box">
+              <div class="general-example-title">Ejemplo de cálculo exacto por serie</div>
+              <p class="general-example-text">
+                Si defines una serie en <b>7</b> con <b>{previewGeneralCartones}</b> {previewGeneralCartones === 1 ? "cartón" : "cartones"} por serie:
+              </p>
+              <div class="general-example-rows">
+                <div class="serie-calc-row">
+                  <span class="serie-calc-k">Guardado en BD (7 ÷ {previewGeneralCartones}):</span>
+                  <span class="serie-calc-v">{formatExactDecimal(previewGeneralEjemploPorCarton)}</span>
+                </div>
+                <div class="serie-calc-row">
+                  <span class="serie-calc-k">Mostrado visualmente ({previewGeneralDecimales} dec.):</span>
+                  <span class="serie-calc-v accent-blue">{formatMoney(previewGeneralEjemploPorCarton, previewGeneralDecimales)}</span>
+                </div>
+                <div class="serie-calc-row">
+                  <span class="serie-calc-k">Total exacto al multiplicar × {previewGeneralCartones} cartones:</span>
+                  <span class="serie-calc-v accent-green">{formatMoney(previewGeneralEjemploPorCarton * previewGeneralCartones, previewGeneralDecimales)}</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1207,6 +1569,12 @@
     border: 1px solid #bbf7d0;
   }
 
+  .tab-category-badge.cat-config {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+  }
+
   .subvista-tab-btn.active .tab-category-badge.cat-libro {
     background: #9333ea;
     color: #ffffff;
@@ -1217,6 +1585,12 @@
     background: #16a34a;
     color: #ffffff;
     border: 1px solid #22c55e;
+  }
+
+  .subvista-tab-btn.active .tab-category-badge.cat-config {
+    background: #2563eb;
+    color: #ffffff;
+    border: 1px solid #3b82f6;
   }
 
   .empty-salas-bar {
@@ -1715,5 +2089,229 @@
   .editable-pill.no {
     background: #f1f5f9;
     color: #64748b;
+  }
+
+  /* Radio cards Modo de Precio */
+  .modo-precio-radios {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .radio-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    background: #ffffff;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .radio-card:hover {
+    border-color: #93c5fd;
+    background: #f8fafc;
+  }
+
+  .radio-card.selected {
+    border-color: #2563eb;
+    background: #eff6ff;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  }
+
+  .radio-card input[type="radio"] {
+    margin-top: 2px;
+    accent-color: #2563eb;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .radio-card-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .radio-card-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.25;
+  }
+
+  .radio-card-sub {
+    font-size: 11px;
+    font-weight: 500;
+    color: #64748b;
+    line-height: 1.3;
+  }
+
+  /* Preview de cálculo exacto por serie */
+  .serie-calc-preview {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #dbeafe;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .serie-calc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+
+  .serie-calc-k {
+    color: #475569;
+    font-weight: 600;
+  }
+
+  .serie-calc-v {
+    color: #0f172a;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .serie-calc-v.accent-blue { color: #1d4ed8; }
+  .serie-calc-v.accent-green { color: #047857; }
+
+  .serie-calc-divider {
+    height: 1px;
+    background: #e2e8f0;
+    margin: 3px 0;
+  }
+
+  .zero-price-alert {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .precio-name-cell {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .modo-serie-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    white-space: nowrap;
+  }
+
+  .field-sub-hint {
+    display: block;
+    margin-top: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #64748b;
+    line-height: 1.35;
+  }
+
+  /* Resumen pestaña General */
+  .card-general-summary {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 18px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .general-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  @media (max-width: 720px) {
+    .general-kpi-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .general-kpi-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .general-kpi-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    color: #64748b;
+  }
+
+  .general-kpi-val {
+    font-size: 22px;
+    font-weight: 800;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .general-kpi-val.accent-blue { color: #1d4ed8; }
+  .general-kpi-val.accent-green { color: #047857; }
+  .general-kpi-val.accent-red { color: #dc2626; }
+
+  .general-example-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .general-example-title {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #1e293b;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+
+  .general-example-text {
+    margin: 0;
+    font-size: 12.5px;
+    color: #475569;
+  }
+
+  .general-example-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 4px;
   }
 </style>

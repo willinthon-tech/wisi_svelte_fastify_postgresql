@@ -25,6 +25,13 @@
 
   let rangosSala = [];
   let allValoresCartones = [];
+  let configBingoSala = {
+    cartones_por_serie: 6,
+    decimales_visuales: 2,
+    permitir_precio_cero: true
+  };
+  $: cartonesPorSerie = Math.max(1, Math.trunc(Number(configBingoSala?.cartones_por_serie || 6)));
+  $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configBingoSala?.decimales_visuales ?? 2))));
   let rows = [];
   let isLoadingRows = false;
 
@@ -108,11 +115,12 @@
     }
   }
 
-  function formatMoney(val) {
+  $: formatMoney = (val) => {
     const n = Number(val);
-    if (!Number.isFinite(n)) return '0.00';
-    return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
+    const d = decimalesVisuales;
+    if (!Number.isFinite(n)) return (0).toFixed(d);
+    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  };
 
   function formatDateDisplay(val) {
     if (!val) return '—';
@@ -128,11 +136,12 @@
     return str;
   }
 
-  function formatSeriesLabel(totalCartones) {
+  $: formatSeriesLabel = (totalCartones) => {
     const total = Math.max(0, Math.trunc(Number(totalCartones || 0)));
     if (!Number.isFinite(total) || total === 0) return '';
-    const seriesEnteras = Math.floor(total / 6);
-    const resto = total % 6;
+    const cps = cartonesPorSerie;
+    const seriesEnteras = Math.floor(total / cps);
+    const resto = total % cps;
     const serieTxt = seriesEnteras === 1 ? 'Serie' : 'Series';
     const cartonTxt = resto === 1 ? 'Cartón' : 'Cartones';
     if (resto === 0) {
@@ -142,19 +151,20 @@
       return `${resto} ${cartonTxt}`;
     }
     return `${seriesEnteras.toLocaleString('en-US')} ${serieTxt} + ${resto} ${cartonTxt}`;
-  }
+  };
 
-  function formatSeries(totalCartones) {
+  $: formatSeries = (totalCartones) => {
     const total = Math.max(0, Math.trunc(Number(totalCartones || 0)));
     if (!Number.isFinite(total) || total === 0) return '0';
-    const seriesEnteras = Math.floor(total / 6);
-    const resto = total % 6;
+    const cps = cartonesPorSerie;
+    const seriesEnteras = Math.floor(total / cps);
+    const resto = total % cps;
     if (resto === 0) {
       return seriesEnteras.toLocaleString('en-US');
     }
     const unidad = resto === 1 ? 'Cartón' : 'Cartones';
     return `${seriesEnteras.toLocaleString('en-US')} + ${resto} ${unidad}`;
-  }
+  };
 
   function formatInt(val) {
     const n = Number(val ?? 0);
@@ -245,6 +255,7 @@
       libro = json.data;
 
       await Promise.all([
+        loadConfiguracionBingoDeSala(libro?.sala_uuid || libro?.sala_id),
         loadRangosDeSala(libro?.sala_uuid || libro?.sala_id),
         loadValoresCartones(libro?.sala_uuid || libro?.sala_id),
         loadSubeYBajaRows(id, true)
@@ -254,6 +265,27 @@
       libro = null;
     } finally {
       isLoadingLibro = false;
+    }
+  }
+
+  async function loadConfiguracionBingoDeSala(salaUuid) {
+    if (!salaUuid) {
+      configBingoSala = { cartones_por_serie: 6, decimales_visuales: 2, permitir_precio_cero: true };
+      return;
+    }
+    try {
+      const res = await fetch(toBackendUrl(`/api/master/configuracion-bingo?sala_uuid=${encodeURIComponent(salaUuid)}`));
+      const json = await parseJsonSafe(res);
+      if (res.ok && json?.success && json?.data) {
+        configBingoSala = {
+          cartones_por_serie: Math.max(1, Math.trunc(Number(json.data.cartones_por_serie ?? 6))),
+          decimales_visuales: Math.min(6, Math.max(0, Math.trunc(Number(json.data.decimales_visuales ?? 2)))),
+          permitir_precio_cero: json.data.permitir_precio_cero !== undefined ? Boolean(json.data.permitir_precio_cero) : true
+        };
+      }
+    } catch (err) {
+      console.warn('Error cargando configuracion_bingo de la sala:', err);
+      configBingoSala = { cartones_por_serie: 6, decimales_visuales: 2, permitir_precio_cero: true };
     }
   }
 
@@ -1281,7 +1313,7 @@
                 {/if}
               {:else}
                 <div class="no-rangos-hint">
-                  No hay valores de cartones configurados. Créalos en <b>Bingo → Configuracion → Valores</b>.
+                  No hay precios de cartones configurados. Créalos en <b>Bingo → Configuracion → Precios</b>.
                 </div>
               {/if}
             </div>

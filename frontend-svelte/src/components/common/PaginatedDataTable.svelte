@@ -1922,8 +1922,9 @@
 
                   {:else if col.type === 'bingo_operatividad'}
                     {@const opTotal = Math.max(0, Math.trunc(Number(item[col.key] || 0)))}
-                    {@const opSeries = Math.floor(opTotal / 6)}
-                    {@const opResto = opTotal % 6}
+                    {@const opCps = Math.max(1, Math.trunc(Number(item.cartones_por_serie || 6)))}
+                    {@const opSeries = Math.floor(opTotal / opCps)}
+                    {@const opResto = opTotal % opCps}
                     {@const opSub = opTotal === 0
                       ? ''
                       : opResto === 0

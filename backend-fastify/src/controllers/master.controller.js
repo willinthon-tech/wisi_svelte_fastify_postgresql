@@ -53,6 +53,7 @@ import {
   getLibrosBingoModel, getLibroBingoByIdModel, getLibrosBingoFilterOptionsModel, createLibroBingoModel, updateLibroBingoModel, deleteLibroBingoModel,
   getRangosBingoModel, createRangoBingoModel, updateRangoBingoModel, deleteRangoBingoModel,
   getValoresCartonesModel, createValorCartonModel, updateValorCartonModel, deleteValorCartonModel,
+  getConfiguracionBingoModel, upsertConfiguracionBingoModel,
   getSubeYBajaLibroBingoModel, createSubeYBajaLibroBingoModel, updateSubeYBajaLibroBingoModel, deleteSubeYBajaLibroBingoModel,
   getDeltaSyncModel
 } from '../models/master.model.js';
@@ -2222,6 +2223,27 @@ export async function deleteValorCarton(request, reply) {
     const result = await deleteValorCartonModel(id);
     try { broadcastMasterSync('valores_cartones', 'delete', { id }); } catch (e) {}
     return reply.send(result);
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function getConfiguracionBingo(request, reply) {
+  try {
+    const result = await getConfiguracionBingoModel(request.query || {});
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function saveConfiguracionBingo(request, reply) {
+  try {
+    const data = parseBody(request.body);
+    const result = await upsertConfiguracionBingoModel(data);
+    try { broadcastMasterSync('configuracion_bingo', 'update', result); } catch (e) {}
+    return reply.send({ success: true, data: result });
   } catch (err) {
     return reply.status(400).send({ success: false, error: err.message });
   }

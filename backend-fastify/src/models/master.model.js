@@ -6644,6 +6644,25 @@ export async function getExcepcionesModel(params = {}) {
   } else {
     data = await sql`SELECT *, uuid AS id FROM excepciones ${whereClause} ${orderClause}`;
   }
+  // Enriquecer cartones_por_serie desde configuracion_bingo (si la tabla existe)
+  if (Array.isArray(data) && data.length > 0) {
+    try {
+      const cfgRows = await sql`
+        SELECT sala_uuid, COALESCE(cartones_por_serie, 6)::int AS cartones_por_serie
+        FROM configuracion_bingo
+        WHERE COALESCE(is_deleted, false) = false
+      `;
+      const cfgMap = new Map(cfgRows.map((c) => [String(c.sala_uuid), Number(c.cartones_por_serie) || 6]));
+      for (const row of data) {
+        row.cartones_por_serie = cfgMap.get(String(row.sala_uuid || '')) || 6;
+      }
+    } catch (eCfg) {
+      for (const row of data) {
+        row.cartones_por_serie = 6;
+      }
+    }
+  }
+
   const totalPages = limit > 0 ? Math.ceil(total / limit) : 1;
   return { success: true, data, total, page, limit, totalPages };
 }
@@ -6810,6 +6829,25 @@ export async function getFechasPatriasModel(params = {}) {
   } else {
     data = await sql`SELECT *, uuid AS id FROM fechas_patrias ${whereClause} ${orderClause}`;
   }
+  // Enriquecer cartones_por_serie desde configuracion_bingo (si la tabla existe)
+  if (Array.isArray(data) && data.length > 0) {
+    try {
+      const cfgRows = await sql`
+        SELECT sala_uuid, COALESCE(cartones_por_serie, 6)::int AS cartones_por_serie
+        FROM configuracion_bingo
+        WHERE COALESCE(is_deleted, false) = false
+      `;
+      const cfgMap = new Map(cfgRows.map((c) => [String(c.sala_uuid), Number(c.cartones_por_serie) || 6]));
+      for (const row of data) {
+        row.cartones_por_serie = cfgMap.get(String(row.sala_uuid || '')) || 6;
+      }
+    } catch (eCfg) {
+      for (const row of data) {
+        row.cartones_por_serie = 6;
+      }
+    }
+  }
+
   const totalPages = limit > 0 ? Math.ceil(total / limit) : 1;
   return { success: true, data, total, page, limit, totalPages };
 }
@@ -8869,6 +8907,25 @@ export async function getLibrosModel(params = {}) {
     `;
   }
 
+  // Enriquecer cartones_por_serie desde configuracion_bingo (si la tabla existe)
+  if (Array.isArray(data) && data.length > 0) {
+    try {
+      const cfgRows = await sql`
+        SELECT sala_uuid, COALESCE(cartones_por_serie, 6)::int AS cartones_por_serie
+        FROM configuracion_bingo
+        WHERE COALESCE(is_deleted, false) = false
+      `;
+      const cfgMap = new Map(cfgRows.map((c) => [String(c.sala_uuid), Number(c.cartones_por_serie) || 6]));
+      for (const row of data) {
+        row.cartones_por_serie = cfgMap.get(String(row.sala_uuid || '')) || 6;
+      }
+    } catch (eCfg) {
+      for (const row of data) {
+        row.cartones_por_serie = 6;
+      }
+    }
+  }
+
   const totalPages = limit > 0 ? Math.ceil(total / limit) : 1;
   return { success: true, data, total, page, limit, totalPages };
 }
@@ -9235,6 +9292,25 @@ export async function getLibrosBingoModel(params = {}) {
     `;
   }
 
+  // Enriquecer cartones_por_serie desde configuracion_bingo (si la tabla existe)
+  if (Array.isArray(data) && data.length > 0) {
+    try {
+      const cfgRows = await sql`
+        SELECT sala_uuid, COALESCE(cartones_por_serie, 6)::int AS cartones_por_serie
+        FROM configuracion_bingo
+        WHERE COALESCE(is_deleted, false) = false
+      `;
+      const cfgMap = new Map(cfgRows.map((c) => [String(c.sala_uuid), Number(c.cartones_por_serie) || 6]));
+      for (const row of data) {
+        row.cartones_por_serie = cfgMap.get(String(row.sala_uuid || '')) || 6;
+      }
+    } catch (eCfg) {
+      for (const row of data) {
+        row.cartones_por_serie = 6;
+      }
+    }
+  }
+
   const totalPages = limit > 0 ? Math.ceil(total / limit) : 1;
   return { success: true, data, total, page, limit, totalPages };
 }
@@ -9572,6 +9648,147 @@ export async function deleteRangoBingoModel(id) {
 // --- VALORES CARTONES (BINGO: CONFIGURACION) ---
 // ==========================================
 
+// ==========================================
+// --- CONFIGURACIÓN GENERAL BINGO (POR SALA) ---
+// ==========================================
+
+export async function getConfiguracionBingoModel(params = {}) {
+  const salaUuid = String(params.sala_uuid || params.sala_id || '').trim();
+  const buildDefault = (sId = null) => ({
+    uuid: null,
+    id: null,
+    sala_uuid: sId,
+    sala_id: sId,
+    cartones_por_serie: 6,
+    decimales_visuales: 2,
+    permitir_precio_cero: true
+  });
+
+  if (!isPgConnected || !sql) {
+    const list = inMemoryData.configuracion_bingo || [];
+    if (salaUuid) {
+      const found = list.find((c) => String(c.sala_uuid) === salaUuid);
+      return { success: true, data: found || buildDefault(salaUuid) };
+    }
+    return { success: true, data: list };
+  }
+
+  try {
+    if (salaUuid && isUuid(salaUuid)) {
+      const rows = await sql`
+        SELECT
+          cb.uuid,
+          cb.uuid AS id,
+          cb.sala_uuid,
+          cb.sala_uuid AS sala_id,
+          COALESCE(cb.cartones_por_serie, 6)::int AS cartones_por_serie,
+          COALESCE(cb.decimales_visuales, 2)::int AS decimales_visuales,
+          COALESCE(cb.permitir_precio_cero, true) AS permitir_precio_cero,
+          cb.created_at,
+          cb.updated_at
+        FROM configuracion_bingo cb
+        WHERE cb.sala_uuid = ${salaUuid}::uuid
+          AND COALESCE(cb.is_deleted, false) = false
+        LIMIT 1
+      `;
+      return { success: true, data: rows[0] || buildDefault(salaUuid) };
+    }
+
+    const rows = await sql`
+      SELECT
+        cb.uuid,
+        cb.uuid AS id,
+        cb.sala_uuid,
+        cb.sala_uuid AS sala_id,
+        COALESCE(cb.cartones_por_serie, 6)::int AS cartones_por_serie,
+        COALESCE(cb.decimales_visuales, 2)::int AS decimales_visuales,
+        COALESCE(cb.permitir_precio_cero, true) AS permitir_precio_cero,
+        cb.created_at,
+        cb.updated_at
+      FROM configuracion_bingo cb
+      WHERE COALESCE(cb.is_deleted, false) = false
+      ORDER BY cb.created_at ASC
+    `;
+    return { success: true, data: rows };
+  } catch (err) {
+    if (err?.code === '42P01') {
+      return { success: true, data: salaUuid ? buildDefault(salaUuid) : [] };
+    }
+    throw err;
+  }
+}
+
+export async function upsertConfiguracionBingoModel(data) {
+  const salaIdRaw = data.sala_uuid || data.sala_id;
+  if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) {
+    throw new Error('Debe seleccionar una sala válida');
+  }
+  const targetSalaUuid = String(salaIdRaw).trim();
+
+  const cartonesPorSerie = data.cartones_por_serie !== undefined && data.cartones_por_serie !== null && String(data.cartones_por_serie).trim() !== ''
+    ? Math.trunc(Number(data.cartones_por_serie))
+    : 6;
+  if (Number.isNaN(cartonesPorSerie) || cartonesPorSerie < 1 || cartonesPorSerie > 1000) {
+    throw new Error('La cantidad de cartones por serie debe ser un entero mayor o igual a 1');
+  }
+
+  const decimalesVisuales = data.decimales_visuales !== undefined && data.decimales_visuales !== null && String(data.decimales_visuales).trim() !== ''
+    ? Math.trunc(Number(data.decimales_visuales))
+    : 2;
+  if (Number.isNaN(decimalesVisuales) || decimalesVisuales < 0 || decimalesVisuales > 6) {
+    throw new Error('Los decimales visuales deben estar entre 0 y 6');
+  }
+
+  const permitirPrecioCero = data.permitir_precio_cero !== undefined
+    ? Boolean(data.permitir_precio_cero)
+    : true;
+
+  if (isPgConnected && sql) {
+    const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+    const rows = await sql`
+      INSERT INTO configuracion_bingo (
+        uuid,
+        sala_uuid,
+        cartones_por_serie,
+        decimales_visuales,
+        permitir_precio_cero
+      )
+      VALUES (
+        ${newUuid}::uuid,
+        ${targetSalaUuid}::uuid,
+        ${cartonesPorSerie},
+        ${decimalesVisuales},
+        ${permitirPrecioCero}
+      )
+      ON CONFLICT (sala_uuid) DO UPDATE SET
+        cartones_por_serie = EXCLUDED.cartones_por_serie,
+        decimales_visuales = EXCLUDED.decimales_visuales,
+        permitir_precio_cero = EXCLUDED.permitir_precio_cero,
+        is_deleted = false,
+        deleted_at = NULL,
+        updated_at = CURRENT_TIMESTAMP
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    return rows[0];
+  }
+
+  inMemoryData.configuracion_bingo = inMemoryData.configuracion_bingo || [];
+  const existingIdx = inMemoryData.configuracion_bingo.findIndex((c) => String(c.sala_uuid) === targetSalaUuid);
+  const item = {
+    uuid: existingIdx !== -1 ? inMemoryData.configuracion_bingo[existingIdx].uuid : crypto.randomUUID(),
+    sala_uuid: targetSalaUuid,
+    sala_id: targetSalaUuid,
+    cartones_por_serie: cartonesPorSerie,
+    decimales_visuales: decimalesVisuales,
+    permitir_precio_cero: permitirPrecioCero,
+    updated_at: new Date().toISOString()
+  };
+  item.id = item.uuid;
+  if (existingIdx !== -1) inMemoryData.configuracion_bingo[existingIdx] = item;
+  else inMemoryData.configuracion_bingo.push(item);
+  return item;
+}
+
 export async function getValoresCartonesModel(params = {}) {
   const salaUuid = (params.sala_uuid || params.sala_id || '').trim();
   const userSalaIds = toUuidArray(params.user_sala_ids || params.user_sala_uuids || params.userSalaIds);
@@ -9603,6 +9820,7 @@ export async function getValoresCartonesModel(params = {}) {
       vc.nombre,
       vc.valor_real,
       vc.valor_alka,
+      COALESCE(vc.modo_precio, 'carton') AS modo_precio,
       COALESCE(vc.color, '#3b82f6') AS color,
       COALESCE(vc.inicio_editable, false) AS inicio_editable,
       vc.sala_uuid,
@@ -9622,19 +9840,39 @@ export async function getValoresCartonesModel(params = {}) {
 
 export async function createValorCartonModel(data) {
   const cleanNombre = String(data.nombre || '').trim();
-  if (!cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
+  if (!cleanNombre) throw new Error('El nombre del precio de cartón es obligatorio');
   const salaIdRaw = data.sala_uuid || data.sala_id;
   if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) throw new Error('Debe seleccionar una sala válida');
   const targetSalaUuid = String(salaIdRaw).trim();
-  const valorReal = Number(data.valor_real ?? 0);
-  const valorAlka = Number(data.valor_alka ?? 0);
-  if (Number.isNaN(valorReal) || valorReal < 0) throw new Error('Valor real inválido');
-  if (Number.isNaN(valorAlka) || valorAlka < 0) throw new Error('Valor alka inválido');
+
+  // Conservar TODOS los decimales exactos sin redondear
+  const rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
+    ? String(data.valor_real).trim()
+    : '0';
+  const rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
+    ? String(data.valor_alka).trim()
+    : '0';
+  const valorRealNum = Number(rawRealStr);
+  const valorAlkaNum = Number(rawAlkaStr);
+  if (Number.isNaN(valorRealNum) || valorRealNum < 0) throw new Error('Valor real inválido');
+  if (Number.isNaN(valorAlkaNum) || valorAlkaNum < 0) throw new Error('Valor Alt + K inválido');
+
+  const modoPrecio = String(data.modo_precio || 'carton').trim().toLowerCase() === 'serie' ? 'serie' : 'carton';
   const cleanColor = String(data.color || '#3b82f6').trim() || '#3b82f6';
   const inicioEditable = Boolean(data.inicio_editable);
   const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
 
   if (isPgConnected && sql) {
+    // Validar política permitir_precio_cero de la sala
+    try {
+      const cfg = await getConfiguracionBingoModel({ sala_uuid: targetSalaUuid });
+      if (cfg?.data && cfg.data.permitir_precio_cero === false && valorRealNum <= 0) {
+        throw new Error('El precio 0 no está permitido según la configuración general de esta sala');
+      }
+    } catch (eCfg) {
+      if (eCfg?.message?.includes('precio 0')) throw eCfg;
+    }
+
     const dup = await sql`
       SELECT uuid FROM valores_cartones
       WHERE LOWER(TRIM(nombre)) = LOWER(${cleanNombre})
@@ -9643,12 +9881,12 @@ export async function createValorCartonModel(data) {
       LIMIT 1
     `;
     if (dup.length > 0) {
-      throw new Error(`Ya existe un valor llamado "${cleanNombre}" en esta sala`);
+      throw new Error(`Ya existe un precio llamado "${cleanNombre}" en esta sala`);
     }
 
     const rows = await sql`
-      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, color, inicio_editable, sala_uuid)
-      VALUES (${newUuid}::uuid, ${cleanNombre}, ${valorReal}, ${valorAlka}, ${cleanColor}, ${inicioEditable}, ${targetSalaUuid}::uuid)
+      INSERT INTO valores_cartones (uuid, nombre, valor_real, valor_alka, modo_precio, color, inicio_editable, sala_uuid)
+      VALUES (${newUuid}::uuid, ${cleanNombre}, ${rawRealStr}::numeric, ${rawAlkaStr}::numeric, ${modoPrecio}, ${cleanColor}, ${inicioEditable}, ${targetSalaUuid}::uuid)
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
     const created = rows[0];
@@ -9663,8 +9901,9 @@ export async function createValorCartonModel(data) {
     id: newUuid,
     uuid: newUuid,
     nombre: cleanNombre,
-    valor_real: valorReal,
-    valor_alka: valorAlka,
+    valor_real: valorRealNum,
+    valor_alka: valorAlkaNum,
+    modo_precio: modoPrecio,
     color: cleanColor,
     inicio_editable: inicioEditable,
     sala_uuid: targetSalaUuid,
@@ -9679,14 +9918,25 @@ export async function createValorCartonModel(data) {
 }
 
 export async function updateValorCartonModel(id, data) {
-  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de valor inválido');
+  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de precio inválido');
   const targetUuid = String(id).trim();
   const cleanNombre = data.nombre !== undefined ? String(data.nombre).trim() : null;
-  if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
-  const valorReal = data.valor_real !== undefined ? Number(data.valor_real) : null;
-  const valorAlka = data.valor_alka !== undefined ? Number(data.valor_alka) : null;
-  if (valorReal !== null && (Number.isNaN(valorReal) || valorReal < 0)) throw new Error('Valor real inválido');
-  if (valorAlka !== null && (Number.isNaN(valorAlka) || valorAlka < 0)) throw new Error('Valor alka inválido');
+  if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del precio de cartón es obligatorio');
+
+  const rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
+    ? String(data.valor_real).trim()
+    : null;
+  const rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
+    ? String(data.valor_alka).trim()
+    : null;
+  const valorRealNum = rawRealStr !== null ? Number(rawRealStr) : null;
+  const valorAlkaNum = rawAlkaStr !== null ? Number(rawAlkaStr) : null;
+  if (valorRealNum !== null && (Number.isNaN(valorRealNum) || valorRealNum < 0)) throw new Error('Valor real inválido');
+  if (valorAlkaNum !== null && (Number.isNaN(valorAlkaNum) || valorAlkaNum < 0)) throw new Error('Valor Alt + K inválido');
+
+  const modoPrecio = data.modo_precio !== undefined
+    ? (String(data.modo_precio || 'carton').trim().toLowerCase() === 'serie' ? 'serie' : 'carton')
+    : null;
   const cleanColor = data.color !== undefined && String(data.color).trim() ? String(data.color).trim() : null;
   const inicioEditable = data.inicio_editable !== undefined ? Boolean(data.inicio_editable) : null;
   const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
@@ -9699,6 +9949,17 @@ export async function updateValorCartonModel(id, data) {
       if (cur[0]) checkSalaUuid = cur[0].sala_uuid;
     }
 
+    if (checkSalaUuid && valorRealNum !== null) {
+      try {
+        const cfg = await getConfiguracionBingoModel({ sala_uuid: checkSalaUuid });
+        if (cfg?.data && cfg.data.permitir_precio_cero === false && valorRealNum <= 0) {
+          throw new Error('El precio 0 no está permitido según la configuración general de esta sala');
+        }
+      } catch (eCfg) {
+        if (eCfg?.message?.includes('precio 0')) throw eCfg;
+      }
+    }
+
     if (cleanNombre && checkSalaUuid) {
       const dup = await sql`
         SELECT uuid FROM valores_cartones
@@ -9709,7 +9970,7 @@ export async function updateValorCartonModel(id, data) {
         LIMIT 1
       `;
       if (dup.length > 0) {
-        throw new Error(`Ya existe otro valor llamado "${cleanNombre}" en esta sala`);
+        throw new Error(`Ya existe otro precio llamado "${cleanNombre}" en esta sala`);
       }
     }
 
@@ -9717,8 +9978,9 @@ export async function updateValorCartonModel(id, data) {
       UPDATE valores_cartones
       SET
         nombre = COALESCE(${cleanNombre}, nombre),
-        valor_real = COALESCE(${valorReal}, valor_real),
-        valor_alka = COALESCE(${valorAlka}, valor_alka),
+        valor_real = ${rawRealStr !== null ? sql`${rawRealStr}::numeric` : sql`valor_real`},
+        valor_alka = ${rawAlkaStr !== null ? sql`${rawAlkaStr}::numeric` : sql`valor_alka`},
+        modo_precio = COALESCE(${modoPrecio}, modo_precio),
         color = COALESCE(${cleanColor}, color),
         inicio_editable = COALESCE(${inicioEditable}, inicio_editable),
         sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},

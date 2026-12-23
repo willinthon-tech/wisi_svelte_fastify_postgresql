@@ -38,6 +38,7 @@ import {
   getLibrosBingo, getLibroBingoById, getLibrosBingoFilterOptions, createLibroBingo, updateLibroBingo, deleteLibroBingo,
   getRangosBingo, createRangoBingo, updateRangoBingo, deleteRangoBingo,
   getValoresCartones, createValorCarton, updateValorCarton, deleteValorCarton,
+  getConfiguracionBingo, saveConfiguracionBingo,
   getSubeYBajaLibroBingo, createSubeYBajaLibroBingo, updateSubeYBajaLibroBingo, deleteSubeYBajaLibroBingo,
   getLibroDropMesas, createLibroDropMesa, deleteLibroDropMesa,
   getLibroArqueoFichas, createOrUpdateLibroArqueoFicha, deleteLibroArqueoFicha,
@@ -311,6 +312,13 @@ export default async function masterRoutes(fastify, options) {
   fastify.put('/api/master/valores-cartones/:id', updateValorCarton);
   fastify.delete('/master/valores-cartones/:id', deleteValorCarton);
   fastify.delete('/api/master/valores-cartones/:id', deleteValorCarton);
+
+  fastify.get('/master/configuracion-bingo', getConfiguracionBingo);
+  fastify.get('/api/master/configuracion-bingo', getConfiguracionBingo);
+  fastify.put('/master/configuracion-bingo', saveConfiguracionBingo);
+  fastify.put('/api/master/configuracion-bingo', saveConfiguracionBingo);
+  fastify.post('/master/configuracion-bingo', saveConfiguracionBingo);
+  fastify.post('/api/master/configuracion-bingo', saveConfiguracionBingo);
 
   // Drop Mesas (CECOM: Libro Drop de Mesas)
   fastify.get('/master/libros/:id/drop-mesas', getLibroDropMesas);

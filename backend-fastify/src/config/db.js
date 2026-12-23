@@ -471,8 +471,9 @@ export async function initDb() {
         CREATE TABLE IF NOT EXISTS valores_cartones (
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           nombre VARCHAR(255) NOT NULL,
-          valor_real NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
-          valor_alka NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+          valor_real NUMERIC NOT NULL DEFAULT 0,
+          valor_alka NUMERIC NOT NULL DEFAULT 0,
+          modo_precio VARCHAR(20) NOT NULL DEFAULT 'carton',
           color VARCHAR(20) DEFAULT '#3b82f6',
           inicio_editable BOOLEAN NOT NULL DEFAULT false,
           sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
@@ -485,7 +486,26 @@ export async function initDb() {
       `;
       await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS color VARCHAR(20) DEFAULT '#3b82f6';`;
       await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS inicio_editable BOOLEAN NOT NULL DEFAULT false;`;
+      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS modo_precio VARCHAR(20) NOT NULL DEFAULT 'carton';`;
+      await sql`ALTER TABLE valores_cartones ALTER COLUMN valor_real TYPE NUMERIC;`;
+      await sql`ALTER TABLE valores_cartones ALTER COLUMN valor_alka TYPE NUMERIC;`;
       await sql`CREATE INDEX IF NOT EXISTS valores_cartones_sala_uuid_idx ON valores_cartones (sala_uuid);`;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS configuracion_bingo (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          sala_uuid UUID NOT NULL UNIQUE REFERENCES salas(uuid) ON DELETE CASCADE,
+          cartones_por_serie INTEGER NOT NULL DEFAULT 6 CHECK (cartones_por_serie >= 1),
+          decimales_visuales INTEGER NOT NULL DEFAULT 2 CHECK (decimales_visuales >= 0 AND decimales_visuales <= 6),
+          permitir_precio_cero BOOLEAN NOT NULL DEFAULT true,
+          active INTEGER DEFAULT 1,
+          is_deleted BOOLEAN DEFAULT false,
+          deleted_at TIMESTAMPTZ DEFAULT NULL,
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS configuracion_bingo_sala_uuid_idx ON configuracion_bingo (sala_uuid);`;
 
       await sql`
         CREATE TABLE IF NOT EXISTS sube_y_baja_libro_bingo (
