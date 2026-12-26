@@ -1405,7 +1405,7 @@
           <form class="datos-form" on:submit|preventDefault={handleSubmitForm}>
             <!-- Selector de Valor de Cartón (1 clic para desbloquear y cambiar) -->
             <div class="form-section-box">
-              <label class="field-label" for="syb-valor">VALOR CARTÓN</label>
+              <label class="field-label" for="syb-valor">PRECIO CARTÓN</label>
 
               {#if valoresSala.length > 0}
                 {#if isValorLocked}
@@ -1413,7 +1413,7 @@
                     class="valor-locked-display"
                     role="button"
                     tabindex="0"
-                    title="Clic para cambiar valor de cartón"
+                    title="Clic para cambiar precio de cartón"
                     on:click={unlockValorOnClick}
                     on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && unlockValorOnClick()}
                   >
@@ -1425,7 +1425,7 @@
                         ></span>
                         {formatValorOptionLabel(selectedValorObj)}
                       {:else}
-                        Seleccionar valor...
+                        Seleccionar precio...
                       {/if}
                     </span>
                     <span class="valor-locked-caret">▾</span>
@@ -1898,7 +1898,7 @@
                             <button
                               type="button"
                               class="index-cell-btn"
-                              title="Clic para editar {isGlobalLast ? 'o eliminar ' : ''}— {row.valor_carton_nombre || 'Valor'} (#{rowNumber})"
+                              title="Clic para editar {isGlobalLast ? 'o eliminar ' : ''}— {row.valor_carton_nombre || 'Precio'} (#{rowNumber})"
                               on:click={() => openQuickEditModal(row, rowNumber, isGlobalLast)}
                             >
                               <span class="num-time-stack">
@@ -1911,7 +1911,7 @@
                           {:else}
                             <div
                               class="num-time-stack"
-                              title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
+                              title={row.valor_carton_nombre ? `Precio: ${row.valor_carton_nombre}` : ''}
                             >
                               <span class="row-num-val">{rowNumber}</span>
                               {#if rowTime}
@@ -1996,8 +1996,8 @@
               <thead>
                 <tr>
                   <th class="th-left">Descripción</th>
-                  <th class="th-right">Valor Real</th>
-                  <th class="th-right">Valor Alt + K</th>
+                  <th class="th-right">Precio Real</th>
+                  <th class="th-right">Precio Alt + K</th>
                   <th class="th-center">Inicio</th>
                   <th class="th-center">Final</th>
                   <th class="th-right">Total Cartones</th>
@@ -2094,7 +2094,7 @@
                         class="td-center td-index"
                         class:td-index-colored={Boolean(rowValorColor)}
                         style={rowValorColor ? `background-color: ${rowValorColor};` : ''}
-                        title={row.valor_carton_nombre ? `Valor: ${row.valor_carton_nombre}` : ''}
+                        title={row.valor_carton_nombre ? `Precio: ${row.valor_carton_nombre}` : ''}
                       >
                         <div class="num-time-stack">
                           <span class="row-num-val">{rowNumber}</span>

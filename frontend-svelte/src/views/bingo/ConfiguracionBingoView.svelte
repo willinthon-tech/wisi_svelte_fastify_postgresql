@@ -768,7 +768,7 @@
       return;
     }
     if (!valorPrecioRealUuid) {
-      triggerToast("Seleccione el Valor Real desde la lista de Precios", "warning");
+      triggerToast("Seleccione el Precio desde la lista de Precios", "warning");
       return;
     }
     if (editingValorUuid && !canEdit) {
@@ -1331,7 +1331,7 @@
                 </div>
               {:else}
                 <div>
-                  <label class="field-label" for="valor-carton-real">VALOR REAL</label>
+                  <label class="field-label" for="valor-carton-real">PRECIO</label>
                   <select
                     id="valor-carton-real"
                     class="field-input field-select"
@@ -1454,7 +1454,7 @@
                     <th class="th-center th-num">N°</th>
                     <th class="th-center th-color">Color</th>
                     <th class="th-left">Nombre</th>
-                    <th class="th-right">Valor Real</th>
+                    <th class="th-right">Precio</th>
                     <th class="th-center">Alk0</th>
                     <th class="th-center">Cartones Reutilizables</th>
                     <th class="th-center th-actions">Acciones</th>
@@ -1495,7 +1495,7 @@
                         </td>
                         <td
                           class="td-center"
-                          title="Valor Alt + K aplicado: {item.alk0 ? formatMoney(0, decimalesVisuales) : formatMoney(item.valor_real, decimalesVisuales)}"
+                          title="Precio Alt + K aplicado: {item.alk0 ? formatMoney(0, decimalesVisuales) : formatMoney(item.valor_real, decimalesVisuales)}"
                         >
                           {#if item.alk0}
                             <span class="editable-pill yes">Sí</span>
