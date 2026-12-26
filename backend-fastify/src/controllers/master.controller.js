@@ -52,6 +52,7 @@ import {
   getLibroAportesModel, createLibroAporteModel, updateLibroAporteModel, deleteLibroAporteModel,
   getLibrosBingoModel, getLibroBingoByIdModel, getLibrosBingoFilterOptionsModel, createLibroBingoModel, updateLibroBingoModel, deleteLibroBingoModel,
   getRangosBingoModel, createRangoBingoModel, updateRangoBingoModel, deleteRangoBingoModel,
+  getLongitudesSeriesBingoModel, createLongitudSerieBingoModel, updateLongitudSerieBingoModel, deleteLongitudSerieBingoModel,
   getValoresCartonesModel, createValorCartonModel, updateValorCartonModel, deleteValorCartonModel,
   getPreciosBingoModel, createPrecioBingoModel, updatePrecioBingoModel, deletePrecioBingoModel,
   getConfiguracionBingoModel, upsertConfiguracionBingoModel,
@@ -2291,6 +2292,50 @@ export async function saveConfiguracionBingo(request, reply) {
     const result = await upsertConfiguracionBingoModel(data);
     try { broadcastMasterSync('configuracion_bingo', 'update', result); } catch (e) {}
     return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function getLongitudesSeriesBingo(request, reply) {
+  try {
+    const result = await getLongitudesSeriesBingoModel(request.query || {});
+    return reply.send(result);
+  } catch (err) {
+    request.log.error(err);
+    return reply.status(500).send({ success: false, error: err.message });
+  }
+}
+
+export async function createLongitudSerieBingo(request, reply) {
+  try {
+    const data = parseBody(request.body);
+    const result = await createLongitudSerieBingoModel(data);
+    try { broadcastMasterSync('longitudes_series_bingo', 'create', result); } catch (e) {}
+    return reply.status(201).send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function updateLongitudSerieBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const data = parseBody(request.body);
+    const result = await updateLongitudSerieBingoModel(id, data);
+    try { broadcastMasterSync('longitudes_series_bingo', 'update', result); } catch (e) {}
+    return reply.send({ success: true, data: result });
+  } catch (err) {
+    return reply.status(400).send({ success: false, error: err.message });
+  }
+}
+
+export async function deleteLongitudSerieBingo(request, reply) {
+  try {
+    const { id } = request.params;
+    const result = await deleteLongitudSerieBingoModel(id);
+    try { broadcastMasterSync('longitudes_series_bingo', 'delete', { id }); } catch (e) {}
+    return reply.send(result);
   } catch (err) {
     return reply.status(400).send({ success: false, error: err.message });
   }

@@ -9885,6 +9885,185 @@ export async function deleteRangoBingoModel(id) {
 }
 
 // ==========================================
+// --- LONGITUDES DE SERIES BINGO (POR SALA) ---
+// ==========================================
+
+export async function getLongitudesSeriesBingoModel(params = {}) {
+  const salaUuidRaw = params.sala_uuid || params.sala_id || null;
+  const userSalaUuids = toUuidArray(params.user_sala_ids);
+  const search = String(params.search || '').trim().toLowerCase();
+
+  if (!isPgConnected || !sql) {
+    let list = [...(inMemoryData.longitudes_series_bingo || [])].filter(x => !x.is_deleted);
+    if (salaUuidRaw && isUuid(String(salaUuidRaw).trim())) {
+      list = list.filter(x => String(x.sala_uuid) === String(salaUuidRaw).trim());
+    } else if (userSalaUuids.length > 0) {
+      list = list.filter(x => userSalaUuids.includes(String(x.sala_uuid)));
+    }
+    if (search) {
+      list = list.filter(x => String(x.codigo || '').toLowerCase().includes(search));
+    }
+    list.sort((a, b) => String(a.codigo || '').localeCompare(String(b.codigo || '')));
+    return { success: true, data: list, total: list.length };
+  }
+
+  const conds = [sql`COALESCE(lsb.is_deleted, false) = false`];
+  if (salaUuidRaw && isUuid(String(salaUuidRaw).trim())) {
+    conds.push(sql`lsb.sala_uuid = ${String(salaUuidRaw).trim()}::uuid`);
+  } else if (userSalaUuids.length > 0) {
+    conds.push(sql`lsb.sala_uuid = ANY(${userSalaUuids}::uuid[])`);
+  }
+  if (search) {
+    const term = `%${search}%`;
+    conds.push(sql`(LOWER(COALESCE(lsb.codigo, '')) LIKE ${term} OR LOWER(COALESCE(s.nombre, '')) LIKE ${term})`);
+  }
+
+  const where = sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}`;
+  const data = await sql`
+    SELECT
+      lsb.uuid,
+      lsb.uuid AS id,
+      lsb.codigo,
+      lsb.longitud,
+      lsb.sala_uuid,
+      lsb.sala_uuid AS sala_id,
+      s.nombre AS sala_nombre,
+      COALESCE(lsb.active, 1) AS active,
+      lsb.created_at,
+      lsb.updated_at
+    FROM longitudes_series_bingo lsb
+    LEFT JOIN salas s ON lsb.sala_uuid = s.uuid
+    ${where}
+    ORDER BY UPPER(TRIM(lsb.codigo)) ASC, lsb.created_at ASC
+  `;
+
+  return { success: true, data, total: data.length };
+}
+
+export async function createLongitudSerieBingoModel(data) {
+  const cleanCodigo = String(data.codigo || '').trim().toUpperCase();
+  if (!cleanCodigo) throw new Error('El código de la serie es obligatorio');
+  if (cleanCodigo.length > 20) throw new Error('El código no puede superar los 20 caracteres');
+
+  const rawLong = data.longitud !== undefined && data.longitud !== null && String(data.longitud).trim() !== ''
+    ? Number(data.longitud)
+    : NaN;
+  if (!Number.isFinite(rawLong) || !Number.isInteger(rawLong) || rawLong < 0) {
+    throw new Error('La longitud debe ser un número entero mayor o igual a 0');
+  }
+
+  const salaIdRaw = data.sala_uuid || data.sala_id;
+  if (!salaIdRaw || !isUuid(String(salaIdRaw).trim())) throw new Error('Debe seleccionar una sala válida');
+  const targetSalaUuid = String(salaIdRaw).trim();
+  const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+
+  if (isPgConnected && sql) {
+    const dup = await sql`
+      SELECT uuid FROM longitudes_series_bingo
+      WHERE UPPER(TRIM(codigo)) = ${cleanCodigo}
+        AND sala_uuid = ${targetSalaUuid}::uuid
+        AND COALESCE(is_deleted, false) = false
+      LIMIT 1
+    `;
+    if (dup.length > 0) {
+      throw new Error(`Ya existe una serie con el código "${cleanCodigo}" en esta sala`);
+    }
+
+    const rows = await sql`
+      INSERT INTO longitudes_series_bingo (uuid, codigo, longitud, sala_uuid)
+      VALUES (${newUuid}::uuid, ${cleanCodigo}, ${rawLong}, ${targetSalaUuid}::uuid)
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const created = rows[0];
+    if (created) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${targetSalaUuid}::uuid LIMIT 1`;
+      if (salaRows[0]) created.sala_nombre = salaRows[0].nombre;
+    }
+    return created;
+  }
+
+  const item = {
+    id: newUuid,
+    uuid: newUuid,
+    codigo: cleanCodigo,
+    longitud: rawLong,
+    sala_uuid: targetSalaUuid,
+    sala_id: targetSalaUuid,
+    active: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+  inMemoryData.longitudes_series_bingo = inMemoryData.longitudes_series_bingo || [];
+  inMemoryData.longitudes_series_bingo.push(item);
+  return item;
+}
+
+export async function updateLongitudSerieBingoModel(id, data) {
+  if (!id || !isUuid(String(id).trim())) throw new Error('UUID de serie inválido');
+  const targetUuid = String(id).trim();
+  const cleanCodigo = data.codigo !== undefined ? String(data.codigo || '').trim().toUpperCase() : null;
+  if (cleanCodigo !== null && !cleanCodigo) throw new Error('El código de la serie es obligatorio');
+  if (cleanCodigo !== null && cleanCodigo.length > 20) throw new Error('El código no puede superar los 20 caracteres');
+
+  let parsedLong = null;
+  if (data.longitud !== undefined) {
+    const rawLong = (data.longitud !== null && String(data.longitud).trim() !== '') ? Number(data.longitud) : NaN;
+    if (!Number.isFinite(rawLong) || !Number.isInteger(rawLong) || rawLong < 0) {
+      throw new Error('La longitud debe ser un número entero mayor o igual a 0');
+    }
+    parsedLong = rawLong;
+  }
+
+  const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
+  const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
+
+  if (isPgConnected && sql) {
+    let checkSalaUuid = targetSalaUuid;
+    if (!checkSalaUuid) {
+      const cur = await sql`SELECT sala_uuid FROM longitudes_series_bingo WHERE uuid = ${targetUuid}::uuid LIMIT 1`;
+      if (cur[0]) checkSalaUuid = cur[0].sala_uuid;
+    }
+
+    if (cleanCodigo && checkSalaUuid) {
+      const dup = await sql`
+        SELECT uuid FROM longitudes_series_bingo
+        WHERE UPPER(TRIM(codigo)) = ${cleanCodigo}
+          AND sala_uuid = ${checkSalaUuid}::uuid
+          AND uuid != ${targetUuid}::uuid
+          AND COALESCE(is_deleted, false) = false
+        LIMIT 1
+      `;
+      if (dup.length > 0) {
+        throw new Error(`Ya existe otra serie con el código "${cleanCodigo}" en esta sala`);
+      }
+    }
+
+    const rows = await sql`
+      UPDATE longitudes_series_bingo
+      SET
+        codigo = COALESCE(${cleanCodigo}, codigo),
+        longitud = COALESCE(${parsedLong}, longitud),
+        sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
+        updated_at = CURRENT_TIMESTAMP
+      WHERE uuid = ${targetUuid}::uuid
+      RETURNING *, uuid AS id, sala_uuid AS sala_id
+    `;
+    const updated = rows[0];
+    if (updated && updated.sala_uuid) {
+      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
+      if (salaRows[0]) updated.sala_nombre = salaRows[0].nombre;
+    }
+    return updated;
+  }
+
+  return null;
+}
+
+export async function deleteLongitudSerieBingoModel(id) {
+  return await deleteEntityDynamic('longitudes_series_bingo', 'longitud de serie', id);
+}
+
+// ==========================================
 // --- VALORES CARTONES (BINGO: CONFIGURACION) ---
 // ==========================================
 

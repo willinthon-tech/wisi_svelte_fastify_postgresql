@@ -14,7 +14,8 @@
     { id: "general", label: "General", category: "CONFIG", categoryKey: "config" },
     { id: "rangos", label: "Rangos", category: "BINGO", categoryKey: "libro" },
     { id: "precios", label: "Precios", category: "BINGO", categoryKey: "precios" },
-    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" }
+    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" },
+    { id: "series", label: "Longitud de Serie", category: "SERIES", categoryKey: "series" }
   ];
 
   let activeSubvista = "general";
@@ -153,6 +154,15 @@
   let formDecimalesVisuales = "2";
   let formPermitirPrecioCero = true;
 
+  // Estado Longitudes de Series (tabla longitudes_series_bingo — código y longitud por sala)
+  let series = [];
+  let loadingSeries = false;
+  let savingSerie = false;
+  let serieCodigo = "";
+  let serieLongitud = "";
+  let editingSerieUuid = null;
+  let deletingSerieUuid = null;
+
   // Estado Precios de Bingo (tabla precios_bingo — catálogo maestro de precios por sala)
   let precios = [];
   let loadingPrecios = false;
@@ -278,6 +288,10 @@
     rangoNombre = "";
     editingRangoUuid = null;
     deletingRangoUuid = null;
+    serieCodigo = "";
+    serieLongitud = "";
+    editingSerieUuid = null;
+    deletingSerieUuid = null;
     precioInput = "";
     editingPrecioUuid = null;
     deletingPrecioUuid = null;
@@ -296,8 +310,28 @@
       loadConfigGeneral(salaUuid),
       loadRangos(salaUuid),
       loadPrecios(salaUuid),
-      loadValores(salaUuid)
+      loadValores(salaUuid),
+      loadSeries(salaUuid)
     ]);
+  }
+
+  async function loadSeries(salaUuid = selectedSalaUuid) {
+    if (!salaUuid) return;
+    loadingSeries = true;
+    try {
+      const res = await fetch(toBackendUrl(`/api/master/longitudes-series-bingo?sala_uuid=${encodeURIComponent(salaUuid)}`));
+      const json = await res.json();
+      if (res.ok && json?.success) {
+        series = json.data || [];
+      } else {
+        series = [];
+      }
+    } catch (err) {
+      console.warn("Error cargando longitudes_series_bingo:", err);
+      series = [];
+    } finally {
+      loadingSeries = false;
+    }
   }
 
   async function loadPrecios(salaUuid = selectedSalaUuid) {
@@ -508,6 +542,98 @@
       await loadRangos(selectedSalaUuid);
     } catch (err) {
       triggerToast(err.message || "Error al eliminar rango", "error");
+    }
+  }
+
+  // --- CRUD LONGITUDES DE SERIES (longitudes_series_bingo) ---
+  async function handleSubmitSerie() {
+    if (!selectedSalaUuid) {
+      triggerToast("Seleccione una sala primero", "warning");
+      return;
+    }
+    const cleanCodigo = (serieCodigo || "").trim().toUpperCase();
+    if (!cleanCodigo) {
+      triggerToast("Ingrese el código de la serie (ej. AA, AB, AL...)", "warning");
+      return;
+    }
+    const hasLong = serieLongitud !== "" && serieLongitud !== null && String(serieLongitud).trim() !== "";
+    const parsedLong = hasLong ? Number(serieLongitud) : NaN;
+    if (!Number.isFinite(parsedLong) || !Number.isInteger(parsedLong) || parsedLong < 0) {
+      triggerToast("Ingrese una longitud válida (entero mayor o igual a 0)", "warning");
+      return;
+    }
+    if (editingSerieUuid && !canEdit) {
+      triggerToast("No tienes permiso para editar", "warning");
+      return;
+    }
+    if (!editingSerieUuid && !canAdd) {
+      triggerToast("No tienes permiso para agregar", "warning");
+      return;
+    }
+
+    savingSerie = true;
+    try {
+      const url = editingSerieUuid
+        ? toBackendUrl(`/api/master/longitudes-series-bingo/${editingSerieUuid}`)
+        : toBackendUrl("/api/master/longitudes-series-bingo");
+      const method = editingSerieUuid ? "PUT" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          codigo: cleanCodigo,
+          longitud: parsedLong,
+          sala_uuid: selectedSalaUuid
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || "No se pudo guardar la serie");
+      }
+
+      triggerToast(editingSerieUuid ? "Longitud de serie actualizada" : "Longitud de serie registrada", "success");
+      serieCodigo = "";
+      serieLongitud = "";
+      editingSerieUuid = null;
+      await loadSeries(selectedSalaUuid);
+    } catch (err) {
+      triggerToast(err.message || "Error al guardar longitud de serie", "error");
+    } finally {
+      savingSerie = false;
+    }
+  }
+
+  function startEditSerie(item) {
+    editingSerieUuid = item.uuid || item.id;
+    serieCodigo = String(item.codigo || "").toUpperCase();
+    serieLongitud = String(item.longitud ?? 0);
+    deletingSerieUuid = null;
+  }
+
+  function cancelEditSerie() {
+    editingSerieUuid = null;
+    serieCodigo = "";
+    serieLongitud = "";
+  }
+
+  async function confirmDeleteSerie(uuid) {
+    if (!canDelete) {
+      triggerToast("No tienes permiso para eliminar", "warning");
+      return;
+    }
+    try {
+      const res = await fetch(toBackendUrl(`/api/master/longitudes-series-bingo/${uuid}`), { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.error || json?.message || "No se pudo eliminar la serie");
+      }
+      triggerToast("Longitud de serie eliminada", "success");
+      if (editingSerieUuid === uuid) cancelEditSerie();
+      deletingSerieUuid = null;
+      await loadSeries(selectedSalaUuid);
+    } catch (err) {
+      triggerToast(err.message || "Error al eliminar longitud de serie", "error");
     }
   }
 
@@ -1402,6 +1528,162 @@
           </div>
         </div>
       </div>
+    {:else if activeSubvista === "series"}
+      <div class="datos-grid">
+        <!-- Tarjeta Izquierda: Formulario Longitud de Serie -->
+        <div class="card-form-datos">
+          <div class="card-title-box">
+            <div class="card-title-row">
+              <h2 class="card-title">{editingSerieUuid ? "Editar Serie" : "Longitud de Serie"}</h2>
+              {#if editingSerieUuid}
+                <span class="editing-pill">Editando</span>
+              {/if}
+            </div>
+            <div class="title-underline"></div>
+          </div>
+
+          <form class="datos-form" on:submit|preventDefault={handleSubmitSerie}>
+            <div class="form-section-box">
+              <div class="two-col-inputs">
+                <div>
+                  <label class="field-label" for="serie-bingo-codigo">CÓDIGO</label>
+                  <input
+                    id="serie-bingo-codigo"
+                    type="text"
+                    maxlength="20"
+                    class="field-input field-input-uppercase"
+                    placeholder="Ej. AA, AB, AL..."
+                    bind:value={serieCodigo}
+                    on:input={(e) => (serieCodigo = String(e.currentTarget.value || "").toUpperCase())}
+                    disabled={savingSerie || (!canAdd && !editingSerieUuid) || (editingSerieUuid && !canEdit)}
+                  />
+                </div>
+                <div>
+                  <label class="field-label" for="serie-bingo-longitud">LONGITUD</label>
+                  <input
+                    id="serie-bingo-longitud"
+                    type="number"
+                    step="1"
+                    min="0"
+                    class="field-input"
+                    placeholder="Ej. 3888"
+                    bind:value={serieLongitud}
+                    disabled={savingSerie || (!canAdd && !editingSerieUuid) || (editingSerieUuid && !canEdit)}
+                  />
+                </div>
+              </div>
+              <span class="field-sub-hint">
+                Define el código de la serie y su longitud (cantidad de cartones/unidades) para <b>{selectedSala.nombre}</b>.
+              </span>
+            </div>
+
+            <div class="form-actions">
+              <button
+                type="submit"
+                class="btn-primary-save"
+                disabled={savingSerie || (!canAdd && !editingSerieUuid) || (editingSerieUuid && !canEdit)}
+              >
+                {savingSerie ? "Guardando..." : editingSerieUuid ? "Actualizar Serie" : "Guardar Serie"}
+              </button>
+              {#if editingSerieUuid}
+                <button type="button" class="btn-secondary-cancel" on:click={cancelEditSerie}>
+                  Cancelar
+                </button>
+              {/if}
+            </div>
+          </form>
+        </div>
+
+        <!-- Columna Derecha: Resumen + Tabla de Longitudes de Series -->
+        <div class="right-column">
+          <div class="top-summary-bar">
+            <div class="top-bar-content">
+              <span class="top-bar-title">{selectedSala.nombre} — Longitudes de Series</span>
+              <span class="badge-status {series.length > 0 ? 'complete' : 'pending'}">
+                {series.length} {series.length === 1 ? "Serie" : "Series"}
+              </span>
+            </div>
+          </div>
+
+          <div class="card-table-datos">
+            <div class="table-wrapper">
+              <table class="datos-table">
+                <thead>
+                  <tr>
+                    <th class="th-center th-num">N°</th>
+                    <th class="th-center">Código</th>
+                    <th class="th-right">Longitud</th>
+                    <th class="th-center th-actions">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#if loadingSeries}
+                    <tr>
+                      <td colspan="4" class="td-empty">Cargando longitudes de series...</td>
+                    </tr>
+                  {:else if series.length === 0}
+                    <tr>
+                      <td colspan="4" class="td-empty">
+                        No hay longitudes de series registradas para <b>{selectedSala.nombre}</b>.
+                      </td>
+                    </tr>
+                  {:else}
+                    {#each series as item, idx (item.uuid || item.id)}
+                      {@const itemId = item.uuid || item.id}
+                      <tr class="datos-row" class:row-editing={editingSerieUuid === itemId}>
+                        <td class="td-center td-index">{idx + 1}</td>
+                        <td class="td-center">
+                          <span class="serie-codigo-badge">{item.codigo}</span>
+                        </td>
+                        <td class="td-right td-num">{Number(item.longitud ?? 0)}</td>
+                        <td class="td-center">
+                          <div class="row-actions">
+                            {#if deletingSerieUuid === itemId}
+                              <button
+                                type="button"
+                                class="btn-row btn-confirm-del"
+                                on:click={() => confirmDeleteSerie(itemId)}
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                class="btn-row btn-cancel-del"
+                                on:click={() => (deletingSerieUuid = null)}
+                              >
+                                No
+                              </button>
+                            {:else}
+                              {#if canEdit}
+                                <button
+                                  type="button"
+                                  class="btn-row btn-edit"
+                                  on:click={() => startEditSerie(item)}
+                                >
+                                  Editar
+                                </button>
+                              {/if}
+                              {#if canDelete}
+                                <button
+                                  type="button"
+                                  class="btn-row btn-delete"
+                                  on:click={() => (deletingSerieUuid = itemId)}
+                                >
+                                  Eliminar
+                                </button>
+                              {/if}
+                            {/if}
+                          </div>
+                        </td>
+                      </tr>
+                    {/each}
+                  {/if}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
     {:else if activeSubvista === "general"}
       <div class="datos-grid">
         <!-- Tarjeta Izquierda: Formulario Configuración General de Bingo -->
@@ -1841,6 +2123,12 @@
     border: 1px solid #bfdbfe;
   }
 
+  .tab-category-badge.cat-series {
+    background: #cffafe;
+    color: #0e7490;
+    border: 1px solid #a5f3fc;
+  }
+
   .subvista-tab-btn.active .tab-category-badge.cat-libro {
     background: #9333ea;
     color: #ffffff;
@@ -1863,6 +2151,32 @@
     background: #2563eb;
     color: #ffffff;
     border: 1px solid #3b82f6;
+  }
+
+  .subvista-tab-btn.active .tab-category-badge.cat-series {
+    background: #0891b2;
+    color: #ffffff;
+    border: 1px solid #06b6d4;
+  }
+
+  .field-input-uppercase {
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .serie-codigo-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    font-size: 12.5px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
   }
 
   .empty-salas-bar {

@@ -552,6 +552,26 @@ export async function initDb() {
       await sql`CREATE INDEX IF NOT EXISTS configuracion_bingo_sala_uuid_idx ON configuracion_bingo (sala_uuid);`;
 
       await sql`
+        CREATE TABLE IF NOT EXISTS longitudes_series_bingo (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          codigo VARCHAR(20) NOT NULL,
+          longitud INTEGER NOT NULL DEFAULT 0 CHECK (longitud >= 0),
+          sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
+          active INTEGER DEFAULT 1,
+          is_deleted BOOLEAN DEFAULT false,
+          deleted_at TIMESTAMPTZ DEFAULT NULL,
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS longitudes_series_bingo_sala_uuid_idx ON longitudes_series_bingo (sala_uuid);`;
+      await sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS longitudes_series_bingo_sala_codigo_uq
+        ON longitudes_series_bingo (sala_uuid, UPPER(TRIM(codigo)))
+        WHERE COALESCE(is_deleted, false) = false;
+      `;
+
+      await sql`
         CREATE TABLE IF NOT EXISTS sube_y_baja_libro_bingo (
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           libro_bingo_uuid UUID NOT NULL REFERENCES libros_bingo(uuid) ON DELETE CASCADE,

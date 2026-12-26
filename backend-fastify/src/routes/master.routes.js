@@ -37,6 +37,7 @@ import {
   getLibros, getLibroById, getLibrosFilterOptions, createLibro, updateLibro, deleteLibro,
   getLibrosBingo, getLibroBingoById, getLibrosBingoFilterOptions, createLibroBingo, updateLibroBingo, deleteLibroBingo,
   getRangosBingo, createRangoBingo, updateRangoBingo, deleteRangoBingo,
+  getLongitudesSeriesBingo, createLongitudSerieBingo, updateLongitudSerieBingo, deleteLongitudSerieBingo,
   getValoresCartones, createValorCarton, updateValorCarton, deleteValorCarton,
   getPreciosBingo, createPrecioBingo, updatePrecioBingo, deletePrecioBingo,
   getConfiguracionBingo, saveConfiguracionBingo,
@@ -329,6 +330,15 @@ export default async function masterRoutes(fastify, options) {
   fastify.put('/api/master/configuracion-bingo', saveConfiguracionBingo);
   fastify.post('/master/configuracion-bingo', saveConfiguracionBingo);
   fastify.post('/api/master/configuracion-bingo', saveConfiguracionBingo);
+
+  fastify.get('/master/longitudes-series-bingo', getLongitudesSeriesBingo);
+  fastify.get('/api/master/longitudes-series-bingo', getLongitudesSeriesBingo);
+  fastify.post('/master/longitudes-series-bingo', createLongitudSerieBingo);
+  fastify.post('/api/master/longitudes-series-bingo', createLongitudSerieBingo);
+  fastify.put('/master/longitudes-series-bingo/:id', updateLongitudSerieBingo);
+  fastify.put('/api/master/longitudes-series-bingo/:id', updateLongitudSerieBingo);
+  fastify.delete('/master/longitudes-series-bingo/:id', deleteLongitudSerieBingo);
+  fastify.delete('/api/master/longitudes-series-bingo/:id', deleteLongitudSerieBingo);
 
   // Drop Mesas (CECOM: Libro Drop de Mesas)
   fastify.get('/master/libros/:id/drop-mesas', getLibroDropMesas);
