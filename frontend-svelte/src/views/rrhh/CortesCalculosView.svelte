@@ -188,9 +188,12 @@
     try {
       // 1. Carga instantánea desde caché local si existe
       try {
-        const local = await getLocalItems('cortes_detalle_' + id);
-        if (local && (Array.isArray(local) ? local.length > 0 : local.id)) {
-          corte = Array.isArray(local) ? local[0] : local;
+        const localList = await getLocalItems('cortes_detalle');
+        const localMatch = Array.isArray(localList)
+          ? localList.find((item) => String(item?.uuid || item?.id || '') === String(id))
+          : null;
+        if (localMatch && (localMatch.id || localMatch.uuid)) {
+          corte = localMatch;
           computeCalculos(corte);
           isLoading = false;
         }
@@ -246,7 +249,7 @@
           }
         }
         computeCalculos(corte);
-        saveLocalItems('cortes_detalle_' + id, [corte]).catch(() => {});
+        saveLocalItems('cortes_detalle', [{ ...corte, uuid: corte.uuid || id, id: corte.id || id }]).catch(() => {});
       } else if (!corte) {
         triggerToast(json?.error || 'No se encontró el corte solicitado', 'error');
       }
@@ -1212,13 +1215,7 @@
             disabled={isExportingExcel || filteredEmployees.length === 0}
             title="Exportar tabla de Cálculos a Excel (.xlsx)"
           >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-              <path d="M12 18v-6" />
-              <path d="m9 15 3 3 3-3" />
-            </svg>
-            <span>{isExportingExcel ? 'Exportando...' : 'Exportar'}</span>
+            {isExportingExcel ? 'Exportando...' : 'Excel'}
           </button>
         {/if}
 
