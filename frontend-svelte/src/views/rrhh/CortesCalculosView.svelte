@@ -108,6 +108,52 @@
   let globalFechasPatrias = [];
   let allExcepciones = [];
 
+  function isLightColor(colorStr) {
+    if (!colorStr) return false;
+    let r = 0, g = 0, b = 0;
+    const str = String(colorStr).trim().toLowerCase();
+    const namedLight = ['white', 'yellow', 'lightyellow', 'lightcyan', 'lightpink', 'pink', 'peachpuff', 'lavender', 'beige', 'wheat'];
+    if (namedLight.includes(str)) return true;
+    if (str.startsWith('#')) {
+      let hex = str.slice(1);
+      if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+      if (hex.length >= 6) {
+        r = parseInt(hex.substring(0, 2), 16) || 0;
+        g = parseInt(hex.substring(2, 4), 16) || 0;
+        b = parseInt(hex.substring(4, 6), 16) || 0;
+      }
+    } else if (str.startsWith('rgb')) {
+      const matches = str.match(/\d+/g);
+      if (matches && matches.length >= 3) {
+        r = parseInt(matches[0], 10) || 0;
+        g = parseInt(matches[1], 10) || 0;
+        b = parseInt(matches[2], 10) || 0;
+      }
+    } else {
+      return false;
+    }
+    return ((r * 299 + g * 587 + b * 114) / 1000) >= 155;
+  }
+
+  function getShiftBadgeStyle(dia) {
+    const bg = dia?.resultadoStr === 'ERROR'
+      ? '#dc2626'
+      : (dia?.resultadoStr === 'EN ESPERA'
+          ? '#2563eb'
+          : (dia?.shift ? (dia.shift.color || '#D9D9D9') : '#D9D9D9'));
+    const light = isLightColor(bg);
+    return {
+      bg,
+      color: light ? '#0f172a' : '#ffffff',
+      border: light
+        ? '1.5px solid rgba(15, 23, 42, 0.4)'
+        : '1.5px solid rgba(255, 255, 255, 0.8)',
+      shadow: light
+        ? '0 1px 2px rgba(15, 23, 42, 0.14)'
+        : '0 1px 3px rgba(0, 0, 0, 0.22)'
+    };
+  }
+
   $: excLabels = (() => {
     const list = Array.isArray(allExcepciones) ? allExcepciones : [];
     const findCode = (matcher, fallbackCode, fallbackDesc) => {
@@ -1106,6 +1152,7 @@
                   <!-- Celdas de cada Día del Corte -->
                   {#each (emp.dias || []) as dia}
                     {@const times = getEntradaSalidaTimes(dia.marcajeStr)}
+                    {@const badgeStyle = getShiftBadgeStyle(dia)}
                     <td class="td-day-matrix-cell">
                       <div class="day-cell-inner-wrap">
                         
@@ -1113,7 +1160,7 @@
                         <div class="day-top-row">
                           <div
                             class="shift-badge-static"
-                            style="background-color: {dia.resultadoStr === 'ERROR' ? '#dc2626' : (dia.resultadoStr === 'EN ESPERA' ? '#2563eb' : (dia.shift ? (dia.shift.color || '#D9D9D9') : '#D9D9D9'))}; color: {dia.resultadoStr === 'ERROR' || dia.resultadoStr === 'EN ESPERA' ? '#ffffff' : (dia.shift && (dia.shift.codigo === 'L' || dia.shift.color === '#D9D9D9' || dia.shift.codigo === 'U' || dia.shift.color === '#86EFAC') ? '#0f172a' : '#ffffff')};"
+                            style="background-color: {badgeStyle.bg}; color: {badgeStyle.color}; border: {badgeStyle.border}; box-shadow: {badgeStyle.shadow};"
                             title={dia.shift ? (dia.shift.nombre || dia.shift.codigo) : 'Sin plantilla'}
                           >
                             {dia.shift ? dia.shift.codigo : '-'}
@@ -1996,6 +2043,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
     min-width: 22px;
     height: 18px;
     padding: 0 4px;
@@ -2005,7 +2053,7 @@
     text-transform: uppercase;
     box-shadow: 0 1px 2px rgba(0,0,0,0.1);
     flex-shrink: 0;
-    border: 1px solid rgba(0,0,0,0.08);
+    border: 1.5px solid rgba(15, 23, 42, 0.25);
   }
 
   .times-stack-center {
