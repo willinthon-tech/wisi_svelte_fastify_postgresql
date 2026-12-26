@@ -106,6 +106,34 @@
   });
 
   let globalFechasPatrias = [];
+  let allExcepciones = [];
+
+  $: excLabels = (() => {
+    const list = Array.isArray(allExcepciones) ? allExcepciones : [];
+    const findCode = (matcher, fallbackCode, fallbackDesc) => {
+      const match = list.find(e => {
+        const c = String(e?.codigo || '').trim().toUpperCase();
+        const d = String(e?.descripcion || '').trim().toUpperCase();
+        return matcher(c, d);
+      });
+      return {
+        code: (match?.codigo || fallbackCode).trim().toUpperCase(),
+        desc: (match?.descripcion || fallbackDesc).trim()
+      };
+    };
+    return {
+      faltaInjustificada: findCode((c, d) => c === 'F' || c === 'FI' || d.includes('INJUSTIFICADA'), 'F', 'Falta Injustificada'),
+      justificativo: findCode((c, d) => c === 'J' || c === 'FJ' || (d.includes('JUSTIFICAD') && !d.includes('INJUSTIFICADA')), 'J', 'Falta Justificada'),
+      nuevoIngreso: findCode((c, d) => c === 'NI' || d.includes('NUEVO INGRESO'), 'NI', 'Nuevo Ingreso'),
+      permisoNoRemunerado: findCode((c, d) => c === 'PNR' || d.includes('NO REMUNERADO'), 'PNR', 'Permiso No Remunerado'),
+      permisoRemunerado: findCode((c, d) => c === 'P' || c === 'PR' || (d.includes('PERMISO') && !d.includes('NO REMUNERADO')), 'P', 'Permiso Remunerado'),
+      reposoIvss: findCode((c, d) => c === 'R' || c === 'IVSS' || d.includes('REPOSO') || d.includes('IVSS'), 'R', 'Reposo Médico / IVSS'),
+      retirado: findCode((c, d) => c === 'RTR' || c === 'RET' || d.includes('RETIRADO'), 'RTR', 'Retirado'),
+      suspendido: findCode((c, d) => c === 'S' || c === 'SUS' || d.includes('SUSPENDIDO'), 'S', 'Suspendido'),
+      otroNegocio: findCode((c, d) => c === 'T' || c === 'OTRO' || d.includes('TRABAJA APOYO') || d.includes('OTRO NEGOCIO'), 'T', 'Trabaja Apoyo / Turno en otro negocio'),
+      vacaciones: findCode((c, d) => c === 'V' || c === 'VAC' || d.includes('VACACION'), 'V', 'Vacaciones')
+    };
+  })();
 
   async function loadCorteData(id) {
     isLoading = true;
@@ -120,11 +148,12 @@
         }
       } catch (e) {}
 
-      // Cargar feriados del calendario y fechas patrias globales
+      // Cargar feriados del calendario, fechas patrias y catálogo de excepciones
       try {
-        const [resFer, resPatrias] = await Promise.all([
+        const [resFer, resPatrias, resExc] = await Promise.all([
           fetch(toBackendUrl('/api/master/calendario?limit=500')),
-          fetch(toBackendUrl('/api/master/fechas-patrias?limit=500'))
+          fetch(toBackendUrl('/api/master/fechas-patrias?limit=500')),
+          fetch(toBackendUrl('/api/master/excepciones?limit=500'))
         ]);
         const jsonFer = await resFer.json();
         if (jsonFer) {
@@ -134,8 +163,12 @@
         if (jsonPatrias && jsonPatrias.success) {
           globalFechasPatrias = jsonPatrias.data || [];
         }
+        const jsonExc = await resExc.json();
+        if (jsonExc) {
+          allExcepciones = jsonExc.data || jsonExc.items || (Array.isArray(jsonExc) ? jsonExc : []);
+        }
       } catch (e) {
-        console.warn('Error cargando feriados del calendario:', e);
+        console.warn('Error cargando feriados/excepciones:', e);
       }
 
       const res = await fetch(toBackendUrl(`/api/master/cortes/${id}`));
@@ -546,26 +579,26 @@
           }
         }
 
-        // Conteo de novedades y excepciones
-        if (shiftCode === 'FI' || resStr.includes('INJUSTIFICADA') || shiftNombre.includes('INJUSTIFICADA')) {
+        // Conteo de novedades y excepciones (soporta códigos oficiales actuales y legados)
+        if (shiftCode === 'F' || shiftCode === 'FI' || resStr.includes('INJUSTIFICADA') || shiftNombre.includes('INJUSTIFICADA')) {
           faltaInjustificadaCount++;
-        } else if (shiftCode === 'FJ' || resStr.includes('JUSTIFICAD') || shiftNombre.includes('JUSTIFICAD') || resStr.includes('CONSTANCIA')) {
+        } else if (shiftCode === 'J' || shiftCode === 'FJ' || resStr.includes('JUSTIFICAD') || shiftNombre.includes('JUSTIFICAD') || resStr.includes('CONSTANCIA')) {
           justificativoCount++;
         } else if (shiftCode === 'NI' || resStr.includes('NUEVO INGRESO') || shiftNombre.includes('NUEVO INGRESO')) {
           nuevoIngresoCount++;
         } else if (shiftCode === 'PNR' || resStr.includes('NO REMUNERADO') || shiftNombre.includes('NO REMUNERADO')) {
           permisoNoRemuneradoCount++;
-        } else if (shiftCode === 'PR' || (resStr.includes('PERMISO') && !resStr.includes('NO REMUNERADO')) || (shiftNombre.includes('PERMISO') && !shiftNombre.includes('NO REMUNERADO'))) {
+        } else if (shiftCode === 'P' || shiftCode === 'PR' || (resStr.includes('PERMISO') && !resStr.includes('NO REMUNERADO')) || (shiftNombre.includes('PERMISO') && !shiftNombre.includes('NO REMUNERADO'))) {
           permisoRemuneradoCount++;
-        } else if (shiftCode === 'IVSS' || resStr.includes('REPOSO') || resStr.includes('IVSS') || shiftNombre.includes('REPOSO')) {
+        } else if (shiftCode === 'R' || shiftCode === 'IVSS' || resStr.includes('REPOSO') || resStr.includes('IVSS') || shiftNombre.includes('REPOSO')) {
           reposoIvssCount++;
-        } else if (shiftCode === 'RET' || resStr.includes('RETIRADO') || shiftNombre.includes('RETIRADO')) {
+        } else if (shiftCode === 'RTR' || shiftCode === 'RET' || resStr.includes('RETIRADO') || shiftNombre.includes('RETIRADO')) {
           retiradoCount++;
-        } else if (shiftCode === 'SUS' || resStr.includes('SUSPENDIDO') || shiftNombre.includes('SUSPENDIDO')) {
+        } else if (shiftCode === 'S' || shiftCode === 'SUS' || resStr.includes('SUSPENDIDO') || shiftNombre.includes('SUSPENDIDO')) {
           suspendidoCount++;
-        } else if (shiftCode === 'OTRO' || resStr.includes('OTRO NEGOCIO') || shiftNombre.includes('OTRO NEGOCIO')) {
+        } else if (shiftCode === 'T' || shiftCode === 'OTRO' || resStr.includes('OTRO NEGOCIO') || shiftNombre.includes('OTRO NEGOCIO') || resStr.includes('TRABAJA APOYO') || shiftNombre.includes('TRABAJA APOYO')) {
           otroNegocioCount++;
-        } else if (shiftCode === 'VAC' || resStr.includes('VACACION') || shiftNombre.includes('VACACION')) {
+        } else if (shiftCode === 'V' || shiftCode === 'VAC' || resStr.includes('VACACION') || shiftNombre.includes('VACACION')) {
           vacacionesCount++;
         }
       });
@@ -737,6 +770,57 @@
     }
   }
 
+  // Chips visuales de filtros activos (estilo Registros)
+  $: activeFilterChips = (() => {
+    const chips = [];
+    for (const sVal of (selectedSalas || [])) {
+      const opt = (salaOptions || []).find(o => String(o.key || o.id) === String(sVal));
+      chips.push({
+        type: 'sala',
+        val: sVal,
+        category: 'Sala',
+        label: opt ? opt.label : String(sVal)
+      });
+    }
+    for (const dVal of (selectedDepartamentos || [])) {
+      const opt = (allDepartamentoOptions || []).find(o => String(o.key || o.id) === String(dVal));
+      chips.push({
+        type: 'depto',
+        val: dVal,
+        category: 'Depto',
+        label: opt ? opt.label : String(dVal)
+      });
+    }
+    if (searchQuery && searchQuery.trim()) {
+      chips.push({
+        type: 'search',
+        val: searchQuery.trim(),
+        category: 'Búsqueda',
+        label: `"${searchQuery.trim()}"`
+      });
+    }
+    return chips;
+  })();
+
+  function removeFilterChip(type, val) {
+    if (type === 'sala') {
+      const next = (selectedSalas || []).filter(s => String(s) !== String(val));
+      handleSalasChange({ detail: next });
+    } else if (type === 'depto') {
+      const next = (selectedDepartamentos || []).filter(d => String(d) !== String(val));
+      handleDeptosChange({ detail: next });
+    } else if (type === 'search') {
+      searchQuery = '';
+    }
+  }
+
+  function clearAllFilters() {
+    manualSalasFilter = [];
+    selectedSalas = [];
+    selectedDepartamentos = [];
+    searchQuery = '';
+  }
+
   $: filteredEmployees = processedEmployees.filter(emp => {
     // 1. Filtro por salas seleccionadas
     if (selectedSalas && selectedSalas.length > 0) {
@@ -802,70 +886,103 @@
 
     <!-- Purple Header -->
     <div class="purple-header-card">
-      <div class="header-left">
-        <div class="header-badge-row">
-          <span class="corte-id-badge">Corte #{corte.id}</span>
-          <span class="corte-sala-badge">
-            {#if (salaOptions && salaOptions.length > 1) || (corte.salas_ids && corte.salas_ids.length > 1)}
-              {(salaOptions && salaOptions.length > 1) ? salaOptions.length : corte.salas_ids.length} Salas
-            {:else if salaOptions && salaOptions.length === 1}
-              {salaOptions[0].label}
-            {:else if corte.salas_nombres && corte.salas_nombres.length === 1}
-              {corte.salas_nombres[0]}
-            {:else}
-              {corte.sala_nombre || 'General'}
-            {/if}
-          </span>
-          <span class="corte-fecha-badge">Desde: {formatDate(corte.fecha_desde)} - Hasta: {formatDate(corte.fecha_hasta)}</span>
-          <div class="emp-counter-chip">
-            <span class="emp-icon">👥</span>
-            <span class="emp-text">
-              {#if (selectedDepartamentos && selectedDepartamentos.length > 0) || (selectedSalas && selectedSalas.length > 0)}
-                <strong>{filteredEmployees.length}</strong> de {processedEmployees.length} empleado(s)
+      <div class="purple-header-top">
+        <div class="header-left">
+          <div class="header-badge-row">
+            <span class="corte-id-badge">Corte #{corte.id}</span>
+            <span class="corte-sala-badge">
+              {#if (salaOptions && salaOptions.length > 1) || (corte.salas_ids && corte.salas_ids.length > 1)}
+                {(salaOptions && salaOptions.length > 1) ? salaOptions.length : corte.salas_ids.length} Salas
+              {:else if salaOptions && salaOptions.length === 1}
+                {salaOptions[0].label}
+              {:else if corte.salas_nombres && corte.salas_nombres.length === 1}
+                {corte.salas_nombres[0]}
               {:else}
-                <strong>{filteredEmployees.length}</strong> empleado(s)
+                {corte.sala_nombre || 'General'}
               {/if}
             </span>
+            <span class="corte-fecha-badge">Desde: {formatDate(corte.fecha_desde)} - Hasta: {formatDate(corte.fecha_hasta)}</span>
+            <div class="emp-counter-chip">
+              <span class="emp-icon">👥</span>
+              <span class="emp-text">
+                {#if (selectedDepartamentos && selectedDepartamentos.length > 0) || (selectedSalas && selectedSalas.length > 0)}
+                  <strong>{filteredEmployees.length}</strong> de {processedEmployees.length} empleado(s)
+                {:else}
+                  <strong>{filteredEmployees.length}</strong> empleado(s)
+                {/if}
+              </span>
+            </div>
+
+            <!-- Filtro MultiSelect de Salas asociadas a los empleados del listado -->
+            {#if salaOptions.length > 0}
+              <div class="sala-multiselect-wrap">
+                <SmartMultiSelect
+                  id="corte-filtro-salas"
+                  label="Salas"
+                  icon="🎰"
+                  options={salaOptions}
+                  bind:selectedValues={selectedSalas}
+                  placeholder="Filtrar salas..."
+                  on:change={handleSalasChange}
+                />
+              </div>
+            {/if}
+
+            <!-- Filtro MultiSelect de Departamentos asociados a los empleados del listado -->
+            {#if allDepartamentoOptions.length > 0}
+              <div class="depto-multiselect-wrap">
+                <SmartMultiSelect
+                  id="corte-filtro-departamentos"
+                  label="Departamentos"
+                  icon="🏢"
+                  options={departamentoOptions}
+                  groupBy="sala_nombre"
+                  bind:selectedValues={selectedDepartamentos}
+                  placeholder="Filtrar departamentos..."
+                  on:change={handleDeptosChange}
+                />
+              </div>
+            {/if}
           </div>
-
-          <!-- Filtro MultiSelect de Salas asociadas a los empleados del listado -->
-          {#if salaOptions.length > 0}
-            <div class="sala-multiselect-wrap">
-              <SmartMultiSelect
-                id="corte-filtro-salas"
-                label="Salas"
-                icon="🎰"
-                options={salaOptions}
-                bind:selectedValues={selectedSalas}
-                placeholder="Filtrar salas..."
-                on:change={handleSalasChange}
-              />
-            </div>
-          {/if}
-
-          <!-- Filtro MultiSelect de Departamentos asociados a los empleados del listado -->
-          {#if allDepartamentoOptions.length > 0}
-            <div class="depto-multiselect-wrap">
-              <SmartMultiSelect
-                id="corte-filtro-departamentos"
-                label="Departamentos"
-                icon="🏢"
-                options={departamentoOptions}
-                groupBy="sala_nombre"
-                bind:selectedValues={selectedDepartamentos}
-                placeholder="Filtrar departamentos..."
-                on:change={handleDeptosChange}
-              />
-            </div>
-          {/if}
         </div>
+
+        {#if !isPublic}
+          <div class="header-right">
+            <button type="button" class="btn-volver" on:click={handleBack} title="Volver al listado de cortes">
+              Volver
+            </button>
+          </div>
+        {/if}
       </div>
 
-      {#if !isPublic}
-        <div class="header-right">
-          <button type="button" class="btn-volver" on:click={handleBack} title="Volver al listado de cortes">
-            Volver
-          </button>
+      <!-- Fila de filtros activos (estilo Registros) -->
+      {#if activeFilterChips.length > 0}
+        <div class="header-active-filters-row">
+          <span class="header-filter-label">FILTROS:</span>
+          <div class="header-chips-list">
+            {#each activeFilterChips as chip (chip.type + '_' + chip.val)}
+              <div class="header-filter-chip">
+                <span class="hchip-category">{chip.category}:</span>
+                <span class="hchip-value">{chip.label}</span>
+                <button
+                  type="button"
+                  class="hchip-remove-btn"
+                  on:click={() => removeFilterChip(chip.type, chip.val)}
+                  title="Eliminar este filtro"
+                >
+                  ✕
+                </button>
+              </div>
+            {/each}
+            <button
+              type="button"
+              class="hchip-clear-all-btn"
+              on:click={clearAllFilters}
+              title="Limpiar todos los filtros"
+            >
+              Borrar todos
+            </button>
+          </div>
         </div>
       {/if}
     </div>
@@ -1070,16 +1187,16 @@
               <th class="col-hours" title="Diferencia de Horas (Sumatoria de horas trabajadas desde las 2:00 AM hasta la salida)">Diferencia Horas</th>
               <th class="col-num" title="Domingos Trabajados">Domingos</th>
               <th class="col-num" title="Días Feriados Trabajados (Nacionales y de Sala)">Feriados</th>
-              <th class="col-num alert-col" title="Falta Injustificada">Falta Injustificada</th>
-              <th class="col-num" title="Justificativo (Falta Justificada, con constancia)">Justificativo (Falta Justificada, con constancia)</th>
-              <th class="col-num" title="Nuevo Ingreso">Nuevo Ingreso</th>
-              <th class="col-num" title="Permiso No Remunerado">Permiso No Remunerado</th>
-              <th class="col-num" title="Permiso Remunerado">Permiso Remunerado</th>
-              <th class="col-num" title="Reposo IVSS">Reposo IVSS</th>
-              <th class="col-num" title="Retirado">Retirado</th>
-              <th class="col-num" title="Suspendido">Suspendido</th>
-              <th class="col-num" title="Turno, en otro negocio">Turno, en otro negocio</th>
-              <th class="col-num" title="Vacaciones">Vacaciones</th>
+              <th class="col-num alert-col" title="{excLabels.faltaInjustificada.code} — {excLabels.faltaInjustificada.desc}">{excLabels.faltaInjustificada.code}</th>
+              <th class="col-num" title="{excLabels.justificativo.code} — {excLabels.justificativo.desc}">{excLabels.justificativo.code}</th>
+              <th class="col-num" title="{excLabels.nuevoIngreso.code} — {excLabels.nuevoIngreso.desc}">{excLabels.nuevoIngreso.code}</th>
+              <th class="col-num" title="{excLabels.permisoNoRemunerado.code} — {excLabels.permisoNoRemunerado.desc}">{excLabels.permisoNoRemunerado.code}</th>
+              <th class="col-num" title="{excLabels.permisoRemunerado.code} — {excLabels.permisoRemunerado.desc}">{excLabels.permisoRemunerado.code}</th>
+              <th class="col-num" title="{excLabels.reposoIvss.code} — {excLabels.reposoIvss.desc}">{excLabels.reposoIvss.code}</th>
+              <th class="col-num" title="{excLabels.retirado.code} — {excLabels.retirado.desc}">{excLabels.retirado.code}</th>
+              <th class="col-num" title="{excLabels.suspendido.code} — {excLabels.suspendido.desc}">{excLabels.suspendido.code}</th>
+              <th class="col-num" title="{excLabels.otroNegocio.code} — {excLabels.otroNegocio.desc}">{excLabels.otroNegocio.code}</th>
+              <th class="col-num" title="{excLabels.vacaciones.code} — {excLabels.vacaciones.desc}">{excLabels.vacaciones.code}</th>
             </tr>
           </thead>
           <tbody>
@@ -1291,12 +1408,103 @@
     border-radius: 14px;
     padding: 16px 22px;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
     box-shadow: 0 10px 15px -3px rgba(88, 28, 135, 0.25);
     position: relative;
     z-index: 60;
+  }
+
+  .purple-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+  }
+
+  .header-active-filters-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.22);
+  }
+
+  .header-filter-label {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: rgba(255, 255, 255, 0.9);
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .header-chips-list {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .header-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #ffffff;
+    color: #1e293b;
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    border-radius: 8px;
+    padding: 3px 8px 3px 10px;
+    font-size: 12px;
+    line-height: 1.2;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+  }
+
+  .hchip-category {
+    color: #6b21a8;
+    font-weight: 700;
+  }
+
+  .hchip-value {
+    color: #0f172a;
+    font-weight: 800;
+  }
+
+  .hchip-remove-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    padding: 2px 3px;
+    line-height: 1;
+    border-radius: 4px;
+    transition: color 0.12s ease, background 0.12s ease;
+  }
+
+  .hchip-remove-btn:hover {
+    color: #dc2626;
+    background: #fee2e2;
+  }
+
+  .hchip-clear-all-btn {
+    border: none;
+    background: transparent;
+    color: #fecdd3;
+    font-size: 12px;
+    font-weight: 800;
+    text-decoration: underline;
+    cursor: pointer;
+    padding: 3px 6px;
+    transition: color 0.12s ease;
+  }
+
+  .hchip-clear-all-btn:hover {
+    color: #ffffff;
   }
 
   .header-left {
