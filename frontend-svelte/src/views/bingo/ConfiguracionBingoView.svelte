@@ -13,9 +13,9 @@
   const SUBVISTAS = [
     { id: "general", label: "General", category: "CONFIG", categoryKey: "config" },
     { id: "rangos", label: "Rangos", category: "BINGO", categoryKey: "libro" },
+    { id: "series", label: "Longitud de Serie", category: "SERIES", categoryKey: "series" },
     { id: "precios", label: "Precios", category: "BINGO", categoryKey: "precios" },
-    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" },
-    { id: "series", label: "Longitud de Serie", category: "SERIES", categoryKey: "series" }
+    { id: "valores", label: "Valores", category: "CARTONES", categoryKey: "mesas" }
   ];
 
   let activeSubvista = "general";
@@ -173,24 +173,54 @@
 
   // Estado Valores de Cartones (tabla valores_cartones — jala precios desde precios_bingo)
   const COLOR_PRESETS = [
+    // Colores claros / pastel (ideales para texto negro en Sube y Baja)
+    "#dbeafe",
+    "#93c5fd",
+    "#bae6fd",
+    "#a5f3fc",
+    "#99f6e4",
+    "#bbf7d0",
+    "#86efac",
+    "#d9f99d",
+    "#fef08a",
+    "#fde68a",
+    "#fed7aa",
+    "#fecaca",
+    "#fbcfe8",
+    "#f5d0fe",
+    "#ddd6fe",
+    "#e2e8f0",
+    // Colores vivos / medios
     "#3b82f6",
-    "#1d4ed8",
     "#10b981",
     "#f59e0b",
+    "#f97316",
     "#ef4444",
     "#8b5cf6",
     "#ec4899",
-    "#06b6d4",
-    "#334155"
+    "#06b6d4"
   ];
+
+  function isLightColor(colorStr) {
+    if (!colorStr) return false;
+    const str = String(colorStr).trim().toLowerCase();
+    if (!str.startsWith("#")) return false;
+    let hex = str.slice(1);
+    if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+    if (hex.length < 6) return false;
+    const r = parseInt(hex.substring(0, 2), 16) || 0;
+    const g = parseInt(hex.substring(2, 4), 16) || 0;
+    const b = parseInt(hex.substring(4, 6), 16) || 0;
+    return (r * 299 + g * 587 + b * 114) / 1000 >= 155;
+  }
   let valores = [];
   let loadingValores = false;
   let savingValor = false;
   let valorNombre = "";
   let valorPrecioRealUuid = "";
-  let valorPrecioAlkaUuid = "";
+  let valorAlk0 = false;
   let valorColor = "#3b82f6";
-  let valorInicioEditable = false;
+  let valorCartonesReutilizables = false;
   let editingValorUuid = null;
   let deletingValorUuid = null;
 
@@ -297,9 +327,9 @@
     deletingPrecioUuid = null;
     valorNombre = "";
     valorPrecioRealUuid = "";
-    valorPrecioAlkaUuid = "";
+    valorAlk0 = false;
     valorColor = "#3b82f6";
-    valorInicioEditable = false;
+    valorCartonesReutilizables = false;
     editingValorUuid = null;
     deletingValorUuid = null;
   }
@@ -751,9 +781,6 @@
     }
 
     const matchedReal = precios.find((p) => String(p.uuid || p.id) === String(valorPrecioRealUuid));
-    const matchedAlka = valorPrecioAlkaUuid
-      ? precios.find((p) => String(p.uuid || p.id) === String(valorPrecioAlkaUuid))
-      : null;
 
     savingValor = true;
     try {
@@ -768,11 +795,10 @@
         body: JSON.stringify({
           nombre: clean,
           precio_real_uuid: valorPrecioRealUuid,
-          precio_alka_uuid: valorPrecioAlkaUuid || null,
           valor_real: matchedReal ? String(matchedReal.precio) : "0",
-          valor_alka: matchedAlka ? String(matchedAlka.precio) : "0",
+          alk0: Boolean(valorAlk0),
           color: valorColor || "#3b82f6",
-          inicio_editable: Boolean(valorInicioEditable),
+          cartones_reutilizables: Boolean(valorCartonesReutilizables),
           sala_uuid: selectedSalaUuid
         })
       });
@@ -784,9 +810,9 @@
       triggerToast(editingValorUuid ? "Valor actualizado" : "Valor registrado", "success");
       valorNombre = "";
       valorPrecioRealUuid = "";
-      valorPrecioAlkaUuid = "";
+      valorAlk0 = false;
       valorColor = "#3b82f6";
-      valorInicioEditable = false;
+      valorCartonesReutilizables = false;
       editingValorUuid = null;
       await loadValores(selectedSalaUuid);
     } catch (err) {
@@ -810,9 +836,11 @@
     editingValorUuid = item.uuid || item.id;
     valorNombre = item.nombre || "";
     valorPrecioRealUuid = findMatchingPrecioUuid(item.precio_real_uuid, item.valor_real);
-    valorPrecioAlkaUuid = findMatchingPrecioUuid(item.precio_alka_uuid, item.valor_alka);
+    valorAlk0 = Boolean(item.alk0);
     valorColor = item.color || "#3b82f6";
-    valorInicioEditable = Boolean(item.inicio_editable);
+    valorCartonesReutilizables = Boolean(
+      item.cartones_reutilizables !== undefined ? item.cartones_reutilizables : item.inicio_editable
+    );
     deletingValorUuid = null;
   }
 
@@ -820,9 +848,9 @@
     editingValorUuid = null;
     valorNombre = "";
     valorPrecioRealUuid = "";
-    valorPrecioAlkaUuid = "";
+    valorAlk0 = false;
     valorColor = "#3b82f6";
-    valorInicioEditable = false;
+    valorCartonesReutilizables = false;
   }
 
   async function confirmDeleteValor(uuid) {
@@ -1302,55 +1330,51 @@
                   </button>
                 </div>
               {:else}
-                <div class="two-col-inputs">
-                  <div>
-                    <label class="field-label" for="valor-carton-real">VALOR REAL</label>
-                    <select
-                      id="valor-carton-real"
-                      class="field-input field-select"
-                      bind:value={valorPrecioRealUuid}
-                      disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
-                    >
-                      <option value="">Seleccionar...</option>
-                      {#each precios as p (p.uuid || p.id)}
-                        <option value={String(p.uuid || p.id)}>
-                          {formatPrecioOptionLabel(p, decimalesVisuales)}
-                        </option>
-                      {/each}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="field-label" for="valor-carton-alka">VALOR ALT + K</label>
-                    <select
-                      id="valor-carton-alka"
-                      class="field-input field-select"
-                      bind:value={valorPrecioAlkaUuid}
-                      disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
-                    >
-                      <option value="">Seleccionar...</option>
-                      {#each precios as p (p.uuid || p.id)}
-                        <option value={String(p.uuid || p.id)}>
-                          {formatPrecioOptionLabel(p, decimalesVisuales)}
-                        </option>
-                      {/each}
-                    </select>
-                  </div>
+                <div>
+                  <label class="field-label" for="valor-carton-real">VALOR REAL</label>
+                  <select
+                    id="valor-carton-real"
+                    class="field-input field-select"
+                    bind:value={valorPrecioRealUuid}
+                    disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                  >
+                    <option value="">Seleccionar...</option>
+                    {#each precios as p (p.uuid || p.id)}
+                      <option value={String(p.uuid || p.id)}>
+                        {formatPrecioOptionLabel(p, decimalesVisuales)}
+                      </option>
+                    {/each}
+                  </select>
                 </div>
               {/if}
             </div>
 
             <div class="form-section-box">
-              <label class="checkbox-field-row" for="valor-inicio-editable">
+              <label class="checkbox-field-row" for="valor-cartones-reutilizables">
                 <input
-                  id="valor-inicio-editable"
+                  id="valor-cartones-reutilizables"
                   type="checkbox"
                   class="checkbox-native"
-                  bind:checked={valorInicioEditable}
+                  bind:checked={valorCartonesReutilizables}
                   disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
                 />
                 <span class="checkbox-text-stack">
-                  <span class="checkbox-title">INICIO EDITABLE</span>
-                  <span class="checkbox-hint">Permite editar el Inicio con doble clic en Sube y Baja</span>
+                  <span class="checkbox-title">CARTONES REUTILIZABLES</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="form-section-box">
+              <label class="checkbox-field-row" for="valor-alk0">
+                <input
+                  id="valor-alk0"
+                  type="checkbox"
+                  class="checkbox-native"
+                  bind:checked={valorAlk0}
+                  disabled={savingValor || (!canAdd && !editingValorUuid) || (editingValorUuid && !canEdit)}
+                />
+                <span class="checkbox-text-stack">
+                  <span class="checkbox-title">ALK0</span>
                 </span>
               </label>
             </div>
@@ -1363,6 +1387,7 @@
               <div class="color-picker-row">
                 <label
                   class="color-circle-input-wrap"
+                  class:light-bg={isLightColor(valorColor)}
                   style="background-color: {valorColor};"
                   title="Haz clic para elegir cualquier color"
                 >
@@ -1430,8 +1455,8 @@
                     <th class="th-center th-color">Color</th>
                     <th class="th-left">Nombre</th>
                     <th class="th-right">Valor Real</th>
-                    <th class="th-right">Valor Alt + K</th>
-                    <th class="th-center">Inicio Editable</th>
+                    <th class="th-center">Alk0</th>
+                    <th class="th-center">Cartones Reutilizables</th>
                     <th class="th-center th-actions">Acciones</th>
                   </tr>
                 </thead>
@@ -1454,6 +1479,7 @@
                         <td class="td-center">
                           <span
                             class="valor-color-badge"
+                            class:light-bg={isLightColor(item.color || '#3b82f6')}
                             style="background-color: {item.color || '#3b82f6'};"
                             title={item.color || '#3b82f6'}
                           >
@@ -1468,13 +1494,17 @@
                           {formatMoney(item.valor_real, decimalesVisuales)}
                         </td>
                         <td
-                          class="td-right td-num"
-                          title="Exacto guardado: {formatExactDecimal(item.valor_alka)} · 1 Serie ({cartonesPorSerie}): {formatSerieFromCarton(item.valor_alka, cartonesPorSerie)}"
+                          class="td-center"
+                          title="Valor Alt + K aplicado: {item.alk0 ? formatMoney(0, decimalesVisuales) : formatMoney(item.valor_real, decimalesVisuales)}"
                         >
-                          {formatMoney(item.valor_alka, decimalesVisuales)}
+                          {#if item.alk0}
+                            <span class="editable-pill yes">Sí</span>
+                          {:else}
+                            <span class="editable-pill no">No</span>
+                          {/if}
                         </td>
                         <td class="td-center">
-                          {#if item.inicio_editable}
+                          {#if item.cartones_reutilizables ?? item.inicio_editable}
                             <span class="editable-pill yes">Sí</span>
                           {:else}
                             <span class="editable-pill no">No</span>
@@ -1709,9 +1739,6 @@
                 bind:value={formCartonesPorSerie}
                 disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
               />
-              <span class="field-sub-hint">
-                Cantidad de cartones que conforman 1 serie en <b>{selectedSala.nombre}</b> (por defecto: 6).
-              </span>
             </div>
 
             <div class="form-section-box">
@@ -1727,9 +1754,6 @@
                 bind:value={formDecimalesVisuales}
                 disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
               />
-              <span class="field-sub-hint">
-                Solo define cómo se muestran los precios en pantalla y reportes. Los cálculos y la base de datos siempre conservan <b>todos los decimales exactos</b>.
-              </span>
             </div>
 
             <div class="form-section-box">
@@ -1743,7 +1767,6 @@
                 />
                 <span class="checkbox-text-stack">
                   <span class="checkbox-title">PERMITIR PRECIO CERO</span>
-                  <span class="checkbox-hint">Habilita o bloquea guardar precios de cartón con valor Real en 0 (ej. cortesías).</span>
                 </span>
               </label>
             </div>
@@ -1760,7 +1783,7 @@
           </form>
         </div>
 
-        <!-- Columna Derecha: Resumen y ejemplo en vivo -->
+        <!-- Columna Derecha: Resumen -->
         <div class="right-column">
           <div class="top-summary-bar">
             <div class="top-bar-content">
@@ -1784,27 +1807,6 @@
                 <span class="general-kpi-val" class:accent-green={permitirPrecioCero} class:accent-red={!permitirPrecioCero}>
                   {permitirPrecioCero ? "Sí" : "No"}
                 </span>
-              </div>
-            </div>
-
-            <div class="general-example-box">
-              <div class="general-example-title">Ejemplo de cálculo exacto por serie</div>
-              <p class="general-example-text">
-                Si defines una serie en <b>7</b> con <b>{previewGeneralCartones}</b> {previewGeneralCartones === 1 ? "cartón" : "cartones"} por serie:
-              </p>
-              <div class="general-example-rows">
-                <div class="serie-calc-row">
-                  <span class="serie-calc-k">Guardado en BD (7 ÷ {previewGeneralCartones}):</span>
-                  <span class="serie-calc-v">{formatExactDecimal(previewGeneralEjemploPorCarton)}</span>
-                </div>
-                <div class="serie-calc-row">
-                  <span class="serie-calc-k">Mostrado visualmente ({previewGeneralDecimales} dec.):</span>
-                  <span class="serie-calc-v accent-blue">{formatMoney(previewGeneralEjemploPorCarton, previewGeneralDecimales)}</span>
-                </div>
-                <div class="serie-calc-row">
-                  <span class="serie-calc-k">Total exacto al multiplicar × {previewGeneralCartones} cartones:</span>
-                  <span class="serie-calc-v accent-green">{formatMoney(previewGeneralEjemploPorCarton * previewGeneralCartones, previewGeneralDecimales)}</span>
-                </div>
               </div>
             </div>
           </div>
@@ -2488,6 +2490,15 @@
     pointer-events: none;
   }
 
+  .color-circle-input-wrap.light-bg {
+    border-color: rgba(15, 23, 42, 0.35);
+  }
+
+  .color-circle-input-wrap.light-bg .color-circle-letter {
+    color: #0f172a;
+    text-shadow: none;
+  }
+
   .color-presets-list {
     display: flex;
     align-items: center;
@@ -2499,8 +2510,8 @@
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    border: 2px solid #ffffff;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+    border: 1.5px solid rgba(15, 23, 42, 0.24);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.7), 0 1px 3px rgba(15, 23, 42, 0.14);
     cursor: pointer;
     padding: 0;
     transition: transform 0.12s ease, box-shadow 0.12s ease;
@@ -2511,6 +2522,7 @@
   }
 
   .color-preset-dot.selected {
+    border-color: #0f172a;
     box-shadow: 0 0 0 2px #0f172a, 0 2px 6px rgba(15, 23, 42, 0.28);
     transform: scale(1.1);
   }
@@ -2529,6 +2541,12 @@
     font-weight: 900;
     line-height: 1;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+
+  .valor-color-badge.light-bg {
+    border-color: rgba(15, 23, 42, 0.35);
+    color: #0f172a;
+    text-shadow: none;
   }
 
   .datos-row {
@@ -2864,35 +2882,4 @@
   .general-kpi-val.accent-blue { color: #1d4ed8; }
   .general-kpi-val.accent-green { color: #047857; }
   .general-kpi-val.accent-red { color: #dc2626; }
-
-  .general-example-box {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .general-example-title {
-    font-size: 12.5px;
-    font-weight: 800;
-    color: #1e293b;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-  }
-
-  .general-example-text {
-    margin: 0;
-    font-size: 12.5px;
-    color: #475569;
-  }
-
-  .general-example-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding-top: 4px;
-  }
 </style>

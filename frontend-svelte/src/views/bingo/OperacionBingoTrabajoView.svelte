@@ -495,11 +495,14 @@
 
   function isRowValorInicioEditable(row, valoresList = allValoresCartones) {
     if (!row?.valor_carton_uuid) return false;
+    if (row.valor_cartones_reutilizables !== undefined && row.valor_cartones_reutilizables !== null) {
+      return Boolean(row.valor_cartones_reutilizables);
+    }
     if (row.valor_inicio_editable !== undefined && row.valor_inicio_editable !== null) {
       return Boolean(row.valor_inicio_editable);
     }
     const match = valoresList.find((v) => String(v.uuid || v.id) === String(row.valor_carton_uuid));
-    return Boolean(match?.inicio_editable);
+    return Boolean(match?.cartones_reutilizables ?? match?.inicio_editable);
   }
 
   function formatValorOptionLabel(v) {
@@ -560,7 +563,9 @@
   $: isFormRangeInvalid = hasBothBounds && previewInicioNum > previewFinNum;
   $: previewTotalCartones = hasBothBounds && !isFormRangeInvalid ? ((previewFinNum - previewInicioNum) + 1) : null;
 
-  $: isSelectedValorInicioEditable = Boolean(selectedValorObj?.inicio_editable);
+  $: isSelectedValorInicioEditable = Boolean(
+    selectedValorObj?.cartones_reutilizables ?? selectedValorObj?.inicio_editable
+  );
 
   async function unlockInicioOnDblClick() {
     if (!isInicioLocked || !isSelectedValorInicioEditable) return;
@@ -751,7 +756,12 @@
       }
     }
 
-    const isValorInicioEditable = Boolean(row.valor_inicio_editable ?? matchedValor?.inicio_editable);
+    const isValorInicioEditable = Boolean(
+      row.valor_cartones_reutilizables ??
+      row.valor_inicio_editable ??
+      matchedValor?.cartones_reutilizables ??
+      matchedValor?.inicio_editable
+    );
     const canEditInicio = !prevSameValorInfo || isValorInicioEditable;
 
     const matchedRango = row.rango_bingo_uuid
@@ -1059,12 +1069,19 @@
         const matched = rawVid
           ? allValoresCartones.find((v) => String(v.uuid || v.id) === rawVid)
           : null;
+        const resolvedReal = Number(r.valor_real ?? matched?.valor_real ?? 0);
+        const resolvedAlk0 = r.valor_alk0 !== undefined && r.valor_alk0 !== null
+          ? Boolean(r.valor_alk0)
+          : (matched?.alk0 !== undefined ? Boolean(matched.alk0) : false);
+        const resolvedAlka = r.valor_alka !== undefined && r.valor_alka !== null
+          ? Number(r.valor_alka)
+          : (resolvedAlk0 ? 0 : resolvedReal);
         map.set(key, {
           key,
           nombre: rawVid ? (r.valor_carton_nombre || matched?.nombre || 'Sin nombre') : 'Sin Valor',
           color: rawVid ? (r.valor_carton_color || matched?.color || '#94a3b8') : '#94a3b8',
-          valorReal: Number(r.valor_real ?? matched?.valor_real ?? 0),
-          valorAlka: Number(r.valor_alka ?? matched?.valor_alka ?? 0),
+          valorReal: resolvedReal,
+          valorAlka: resolvedAlka,
           registros: 0,
           inicio: null,
           final: null,

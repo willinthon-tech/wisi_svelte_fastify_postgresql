@@ -10385,11 +10385,6 @@ export async function updatePrecioBingoModel(id, data) {
           SET valor_real = ${rawPrecioStr}::numeric, updated_at = CURRENT_TIMESTAMP
           WHERE precio_real_uuid = ${targetUuid}::uuid
         `;
-        await sql`
-          UPDATE valores_cartones
-          SET valor_alka = ${rawPrecioStr}::numeric, updated_at = CURRENT_TIMESTAMP
-          WHERE precio_alka_uuid = ${targetUuid}::uuid
-        `;
       } catch (eSync) {}
     }
 
@@ -10438,13 +10433,16 @@ export async function getValoresCartonesModel(params = {}) {
         vc.uuid AS id,
         vc.nombre,
         COALESCE(pr.precio, vc.valor_real) AS valor_real,
-        COALESCE(pa.precio, vc.valor_alka) AS valor_alka,
+        CASE
+          WHEN COALESCE(vc.alk0, false) THEN 0::numeric
+          ELSE COALESCE(pr.precio, vc.valor_real)
+        END AS valor_alka,
+        COALESCE(vc.alk0, false) AS alk0,
         vc.precio_real_uuid,
-        vc.precio_alka_uuid,
         pr.modo_precio AS precio_real_modo,
-        pa.modo_precio AS precio_alka_modo,
         COALESCE(vc.color, '#3b82f6') AS color,
-        COALESCE(vc.inicio_editable, false) AS inicio_editable,
+        COALESCE(vc.cartones_reutilizables, false) AS cartones_reutilizables,
+        COALESCE(vc.cartones_reutilizables, false) AS inicio_editable,
         vc.sala_uuid,
         vc.sala_uuid AS sala_id,
         s.nombre AS sala_nombre,
@@ -10454,7 +10452,6 @@ export async function getValoresCartonesModel(params = {}) {
       FROM valores_cartones vc
       LEFT JOIN salas s ON vc.sala_uuid = s.uuid
       LEFT JOIN precios_bingo pr ON vc.precio_real_uuid = pr.uuid AND COALESCE(pr.is_deleted, false) = false
-      LEFT JOIN precios_bingo pa ON vc.precio_alka_uuid = pa.uuid AND COALESCE(pa.is_deleted, false) = false
       ${where}
       ORDER BY vc.nombre ASC, vc.created_at ASC
     `;
@@ -10467,9 +10464,14 @@ export async function getValoresCartonesModel(params = {}) {
           vc.uuid AS id,
           vc.nombre,
           vc.valor_real,
-          vc.valor_alka,
+          CASE
+            WHEN COALESCE(vc.alk0, false) THEN 0::numeric
+            ELSE vc.valor_real
+          END AS valor_alka,
+          COALESCE(vc.alk0, false) AS alk0,
           COALESCE(vc.color, '#3b82f6') AS color,
-          COALESCE(vc.inicio_editable, false) AS inicio_editable,
+          COALESCE(vc.cartones_reutilizables, false) AS cartones_reutilizables,
+          COALESCE(vc.cartones_reutilizables, false) AS inicio_editable,
           vc.sala_uuid,
           vc.sala_uuid AS sala_id,
           s.nombre AS sala_nombre,
@@ -10497,24 +10499,21 @@ export async function createValorCartonModel(data) {
   const precioRealUuid = (data.precio_real_uuid && isUuid(String(data.precio_real_uuid).trim()))
     ? String(data.precio_real_uuid).trim()
     : null;
-  const precioAlkaUuid = (data.precio_alka_uuid && isUuid(String(data.precio_alka_uuid).trim()))
-    ? String(data.precio_alka_uuid).trim()
-    : null;
 
   // Conservar TODOS los decimales exactos sin redondear
   let rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
     ? String(data.valor_real).trim()
     : '0';
-  let rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
-    ? String(data.valor_alka).trim()
-    : '0';
 
+  const alk0 = Boolean(data.alk0);
   const cleanColor = String(data.color || '#3b82f6').trim() || '#3b82f6';
-  const inicioEditable = Boolean(data.inicio_editable);
+  const cartonesReutilizables = Boolean(
+    data.cartones_reutilizables !== undefined ? data.cartones_reutilizables : data.inicio_editable
+  );
   const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
 
   if (isPgConnected && sql) {
-    // Resolver precios exactos desde precios_bingo si vienen enlazados por UUID
+    // Resolver precio exacto desde precios_bingo si viene enlazado por UUID
     if (precioRealUuid) {
       const pRows = await sql`
         SELECT precio FROM precios_bingo
@@ -10524,20 +10523,9 @@ export async function createValorCartonModel(data) {
       if (pRows.length === 0) throw new Error('El Precio Real seleccionado no existe');
       rawRealStr = String(pRows[0].precio);
     }
-    if (precioAlkaUuid) {
-      const pRows = await sql`
-        SELECT precio FROM precios_bingo
-        WHERE uuid = ${precioAlkaUuid}::uuid AND COALESCE(is_deleted, false) = false
-        LIMIT 1
-      `;
-      if (pRows.length === 0) throw new Error('El Precio Alt + K seleccionado no existe');
-      rawAlkaStr = String(pRows[0].precio);
-    }
 
     const valorRealNum = Number(rawRealStr);
-    const valorAlkaNum = Number(rawAlkaStr);
     if (Number.isNaN(valorRealNum) || valorRealNum < 0) throw new Error('Valor real inválido');
-    if (Number.isNaN(valorAlkaNum) || valorAlkaNum < 0) throw new Error('Valor Alt + K inválido');
 
     const dup = await sql`
       SELECT uuid FROM valores_cartones
@@ -10552,39 +10540,44 @@ export async function createValorCartonModel(data) {
 
     const rows = await sql`
       INSERT INTO valores_cartones (
-        uuid, nombre, valor_real, valor_alka, precio_real_uuid, precio_alka_uuid, color, inicio_editable, sala_uuid
+        uuid, nombre, valor_real, precio_real_uuid, alk0, color, cartones_reutilizables, sala_uuid
       )
       VALUES (
         ${newUuid}::uuid,
         ${cleanNombre},
         ${rawRealStr}::numeric,
-        ${rawAlkaStr}::numeric,
         ${precioRealUuid ? sql`${precioRealUuid}::uuid` : sql`NULL`},
-        ${precioAlkaUuid ? sql`${precioAlkaUuid}::uuid` : sql`NULL`},
+        ${alk0},
         ${cleanColor},
-        ${inicioEditable},
+        ${cartonesReutilizables},
         ${targetSalaUuid}::uuid
       )
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
     const created = rows[0];
     if (created) {
+      created.alk0 = Boolean(created.alk0);
+      created.cartones_reutilizables = Boolean(created.cartones_reutilizables);
+      created.inicio_editable = created.cartones_reutilizables;
+      created.valor_alka = created.alk0 ? 0 : created.valor_real;
       const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${targetSalaUuid}::uuid LIMIT 1`;
       if (salaRows[0]) created.sala_nombre = salaRows[0].nombre;
     }
     return created;
   }
 
+  const realNum = Number(rawRealStr);
   const item = {
     id: newUuid,
     uuid: newUuid,
     nombre: cleanNombre,
-    valor_real: Number(rawRealStr),
-    valor_alka: Number(rawAlkaStr),
+    valor_real: realNum,
+    valor_alka: alk0 ? 0 : realNum,
+    alk0,
     precio_real_uuid: precioRealUuid,
-    precio_alka_uuid: precioAlkaUuid,
     color: cleanColor,
-    inicio_editable: inicioEditable,
+    cartones_reutilizables: cartonesReutilizables,
+    inicio_editable: cartonesReutilizables,
     sala_uuid: targetSalaUuid,
     sala_id: targetSalaUuid,
     active: 1,
@@ -10603,23 +10596,19 @@ export async function updateValorCartonModel(id, data) {
   if (cleanNombre !== null && !cleanNombre) throw new Error('El nombre del valor de cartón es obligatorio');
 
   const hasPrecioRealField = Object.prototype.hasOwnProperty.call(data, 'precio_real_uuid');
-  const hasPrecioAlkaField = Object.prototype.hasOwnProperty.call(data, 'precio_alka_uuid');
   const precioRealUuid = hasPrecioRealField
     ? ((data.precio_real_uuid && isUuid(String(data.precio_real_uuid).trim())) ? String(data.precio_real_uuid).trim() : null)
-    : undefined;
-  const precioAlkaUuid = hasPrecioAlkaField
-    ? ((data.precio_alka_uuid && isUuid(String(data.precio_alka_uuid).trim())) ? String(data.precio_alka_uuid).trim() : null)
     : undefined;
 
   let rawRealStr = data.valor_real !== undefined && data.valor_real !== null && String(data.valor_real).trim() !== ''
     ? String(data.valor_real).trim()
     : null;
-  let rawAlkaStr = data.valor_alka !== undefined && data.valor_alka !== null && String(data.valor_alka).trim() !== ''
-    ? String(data.valor_alka).trim()
-    : null;
 
+  const alk0Val = data.alk0 !== undefined ? Boolean(data.alk0) : null;
   const cleanColor = data.color !== undefined && String(data.color).trim() ? String(data.color).trim() : null;
-  const inicioEditable = data.inicio_editable !== undefined ? Boolean(data.inicio_editable) : null;
+  const cartonesReutVal = data.cartones_reutilizables !== undefined
+    ? Boolean(data.cartones_reutilizables)
+    : (data.inicio_editable !== undefined ? Boolean(data.inicio_editable) : null);
   const salaIdRaw = data.sala_uuid !== undefined ? data.sala_uuid : data.sala_id;
   const targetSalaUuid = (salaIdRaw && isUuid(String(salaIdRaw).trim())) ? String(salaIdRaw).trim() : null;
 
@@ -10633,20 +10622,8 @@ export async function updateValorCartonModel(id, data) {
       if (pRows.length === 0) throw new Error('El Precio Real seleccionado no existe');
       rawRealStr = String(pRows[0].precio);
     }
-    if (precioAlkaUuid) {
-      const pRows = await sql`
-        SELECT precio FROM precios_bingo
-        WHERE uuid = ${precioAlkaUuid}::uuid AND COALESCE(is_deleted, false) = false
-        LIMIT 1
-      `;
-      if (pRows.length === 0) throw new Error('El Precio Alt + K seleccionado no existe');
-      rawAlkaStr = String(pRows[0].precio);
-    } else if (hasPrecioAlkaField && precioAlkaUuid === null && rawAlkaStr === null) {
-      rawAlkaStr = '0';
-    }
 
     if (rawRealStr !== null && (Number.isNaN(Number(rawRealStr)) || Number(rawRealStr) < 0)) throw new Error('Valor real inválido');
-    if (rawAlkaStr !== null && (Number.isNaN(Number(rawAlkaStr)) || Number(rawAlkaStr) < 0)) throw new Error('Valor Alt + K inválido');
 
     let checkSalaUuid = targetSalaUuid;
     if (!checkSalaUuid) {
@@ -10673,20 +10650,25 @@ export async function updateValorCartonModel(id, data) {
       SET
         nombre = COALESCE(${cleanNombre}, nombre),
         valor_real = ${rawRealStr !== null ? sql`${rawRealStr}::numeric` : sql`valor_real`},
-        valor_alka = ${rawAlkaStr !== null ? sql`${rawAlkaStr}::numeric` : sql`valor_alka`},
         precio_real_uuid = ${hasPrecioRealField ? (precioRealUuid ? sql`${precioRealUuid}::uuid` : sql`NULL`) : sql`precio_real_uuid`},
-        precio_alka_uuid = ${hasPrecioAlkaField ? (precioAlkaUuid ? sql`${precioAlkaUuid}::uuid` : sql`NULL`) : sql`precio_alka_uuid`},
+        alk0 = COALESCE(${alk0Val}, alk0),
         color = COALESCE(${cleanColor}, color),
-        inicio_editable = COALESCE(${inicioEditable}, inicio_editable),
+        cartones_reutilizables = COALESCE(${cartonesReutVal}, cartones_reutilizables),
         sala_uuid = ${targetSalaUuid !== null ? sql`${targetSalaUuid}::uuid` : sql`sala_uuid`},
         updated_at = CURRENT_TIMESTAMP
       WHERE uuid = ${targetUuid}::uuid
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
     const updated = rows[0];
-    if (updated && updated.sala_uuid) {
-      const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
-      if (salaRows[0]) updated.sala_nombre = salaRows[0].nombre;
+    if (updated) {
+      updated.alk0 = Boolean(updated.alk0);
+      updated.cartones_reutilizables = Boolean(updated.cartones_reutilizables);
+      updated.inicio_editable = updated.cartones_reutilizables;
+      updated.valor_alka = updated.alk0 ? 0 : updated.valor_real;
+      if (updated.sala_uuid) {
+        const salaRows = await sql`SELECT nombre FROM salas WHERE uuid = ${updated.sala_uuid}::uuid LIMIT 1`;
+        if (salaRows[0]) updated.sala_nombre = salaRows[0].nombre;
+      }
     }
     return updated;
   }
@@ -10723,10 +10705,15 @@ export async function getSubeYBajaLibroBingoModel(libroBingoId) {
       rb.nombre AS rango_nombre,
       sb.valor_carton_uuid,
       vc.nombre AS valor_carton_nombre,
-      vc.valor_real,
-      vc.valor_alka,
+      COALESCE(pr.precio, vc.valor_real) AS valor_real,
+      CASE
+        WHEN COALESCE(vc.alk0, false) THEN 0::numeric
+        ELSE COALESCE(pr.precio, vc.valor_real)
+      END AS valor_alka,
+      COALESCE(vc.alk0, false) AS valor_alk0,
       COALESCE(vc.color, '#3b82f6') AS valor_carton_color,
-      COALESCE(vc.inicio_editable, false) AS valor_inicio_editable,
+      COALESCE(vc.cartones_reutilizables, false) AS valor_cartones_reutilizables,
+      COALESCE(vc.cartones_reutilizables, false) AS valor_inicio_editable,
       sb.inicio,
       sb.fin,
       sb.cierre_inicio,
@@ -10738,6 +10725,7 @@ export async function getSubeYBajaLibroBingoModel(libroBingoId) {
     FROM sube_y_baja_libro_bingo sb
     LEFT JOIN rangos_bingo rb ON sb.rango_bingo_uuid = rb.uuid
     LEFT JOIN valores_cartones vc ON sb.valor_carton_uuid = vc.uuid
+    LEFT JOIN precios_bingo pr ON vc.precio_real_uuid = pr.uuid AND COALESCE(pr.is_deleted, false) = false
     WHERE sb.libro_bingo_uuid = ${targetLibroUuid}::uuid
       AND COALESCE(sb.is_deleted, false) = false
     ORDER BY COALESCE(sb.orden, 0) ASC, sb.created_at ASC, sb.uuid ASC
@@ -10823,12 +10811,27 @@ export async function createSubeYBajaLibroBingoModel(data) {
       if (rRows[0]) created.rango_nombre = rRows[0].nombre;
     }
     if (created && created.valor_carton_uuid) {
-      const vRows = await sql`SELECT nombre, valor_real, valor_alka, COALESCE(color, '#3b82f6') AS color FROM valores_cartones WHERE uuid = ${created.valor_carton_uuid}::uuid LIMIT 1`;
+      const vRows = await sql`
+        SELECT
+          vc.nombre,
+          COALESCE(pr.precio, vc.valor_real) AS valor_real,
+          CASE WHEN COALESCE(vc.alk0, false) THEN 0::numeric ELSE COALESCE(pr.precio, vc.valor_real) END AS valor_alka,
+          COALESCE(vc.alk0, false) AS alk0,
+          COALESCE(vc.color, '#3b82f6') AS color,
+          COALESCE(vc.cartones_reutilizables, false) AS cartones_reutilizables
+        FROM valores_cartones vc
+        LEFT JOIN precios_bingo pr ON vc.precio_real_uuid = pr.uuid AND COALESCE(pr.is_deleted, false) = false
+        WHERE vc.uuid = ${created.valor_carton_uuid}::uuid
+        LIMIT 1
+      `;
       if (vRows[0]) {
         created.valor_carton_nombre = vRows[0].nombre;
         created.valor_real = vRows[0].valor_real;
         created.valor_alka = vRows[0].valor_alka;
+        created.valor_alk0 = Boolean(vRows[0].alk0);
         created.valor_carton_color = vRows[0].color;
+        created.valor_cartones_reutilizables = Boolean(vRows[0].cartones_reutilizables);
+        created.valor_inicio_editable = Boolean(vRows[0].cartones_reutilizables);
       }
     }
     return created;
@@ -10872,16 +10875,16 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
     }
     const current = curRows[0];
 
-    // Verificar si el valor de cartón de este registro tiene inicio_editable activo
+    // Verificar si el valor de cartón de este registro tiene cartones_reutilizables activo
     let isValorInicioEditable = false;
     if (current.valor_carton_uuid) {
       const vEditRows = await sql`
-        SELECT COALESCE(inicio_editable, false) AS inicio_editable
+        SELECT COALESCE(cartones_reutilizables, false) AS cartones_reutilizables
         FROM valores_cartones
         WHERE uuid = ${current.valor_carton_uuid}::uuid
         LIMIT 1
       `;
-      isValorInicioEditable = Boolean(vEditRows[0]?.inicio_editable);
+      isValorInicioEditable = Boolean(vEditRows[0]?.cartones_reutilizables);
     }
 
     // Si NO es inicio_editable, solo el último registro activo de cada valor de cartón en este libro puede ser modificado
@@ -10985,19 +10988,35 @@ export async function updateSubeYBajaLibroBingoModel(rowId, libroBingoId, data) 
       updated.rango_nombre = null;
     }
     if (updated && updated.valor_carton_uuid) {
-      const vRows = await sql`SELECT nombre, valor_real, valor_alka, COALESCE(color, '#3b82f6') AS color, COALESCE(inicio_editable, false) AS inicio_editable FROM valores_cartones WHERE uuid = ${updated.valor_carton_uuid}::uuid LIMIT 1`;
+      const vRows = await sql`
+        SELECT
+          vc.nombre,
+          COALESCE(pr.precio, vc.valor_real) AS valor_real,
+          CASE WHEN COALESCE(vc.alk0, false) THEN 0::numeric ELSE COALESCE(pr.precio, vc.valor_real) END AS valor_alka,
+          COALESCE(vc.alk0, false) AS alk0,
+          COALESCE(vc.color, '#3b82f6') AS color,
+          COALESCE(vc.cartones_reutilizables, false) AS cartones_reutilizables
+        FROM valores_cartones vc
+        LEFT JOIN precios_bingo pr ON vc.precio_real_uuid = pr.uuid AND COALESCE(pr.is_deleted, false) = false
+        WHERE vc.uuid = ${updated.valor_carton_uuid}::uuid
+        LIMIT 1
+      `;
       if (vRows[0]) {
         updated.valor_carton_nombre = vRows[0].nombre;
         updated.valor_real = vRows[0].valor_real;
         updated.valor_alka = vRows[0].valor_alka;
+        updated.valor_alk0 = Boolean(vRows[0].alk0);
         updated.valor_carton_color = vRows[0].color;
-        updated.valor_inicio_editable = Boolean(vRows[0].inicio_editable);
+        updated.valor_cartones_reutilizables = Boolean(vRows[0].cartones_reutilizables);
+        updated.valor_inicio_editable = Boolean(vRows[0].cartones_reutilizables);
       }
     } else if (updated) {
       updated.valor_carton_nombre = null;
       updated.valor_real = null;
       updated.valor_alka = null;
+      updated.valor_alk0 = false;
       updated.valor_carton_color = null;
+      updated.valor_cartones_reutilizables = false;
       updated.valor_inicio_editable = false;
     }
     return updated;

@@ -512,11 +512,10 @@ export async function initDb() {
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           nombre VARCHAR(255) NOT NULL,
           valor_real NUMERIC NOT NULL DEFAULT 0,
-          valor_alka NUMERIC NOT NULL DEFAULT 0,
           precio_real_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL,
-          precio_alka_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL,
+          alk0 BOOLEAN NOT NULL DEFAULT false,
           color VARCHAR(20) DEFAULT '#3b82f6',
-          inicio_editable BOOLEAN NOT NULL DEFAULT false,
+          cartones_reutilizables BOOLEAN NOT NULL DEFAULT false,
           sala_uuid UUID NOT NULL REFERENCES salas(uuid) ON DELETE CASCADE,
           active INTEGER DEFAULT 1,
           is_deleted BOOLEAN DEFAULT false,
@@ -525,15 +524,44 @@ export async function initDb() {
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
       `;
+      await sql`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'valores_cartones' AND column_name = 'inicio_editable'
+          ) AND NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'valores_cartones' AND column_name = 'cartones_reutilizables'
+          ) THEN
+            ALTER TABLE valores_cartones RENAME COLUMN inicio_editable TO cartones_reutilizables;
+          END IF;
+        END $$;
+      `;
       await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS color VARCHAR(20) DEFAULT '#3b82f6';`;
-      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS inicio_editable BOOLEAN NOT NULL DEFAULT false;`;
+      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS cartones_reutilizables BOOLEAN NOT NULL DEFAULT false;`;
+      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS alk0 BOOLEAN NOT NULL DEFAULT false;`;
       await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS precio_real_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL;`;
-      await sql`ALTER TABLE valores_cartones ADD COLUMN IF NOT EXISTS precio_alka_uuid UUID REFERENCES precios_bingo(uuid) ON DELETE SET NULL;`;
       await sql`ALTER TABLE valores_cartones ALTER COLUMN valor_real TYPE NUMERIC;`;
-      await sql`ALTER TABLE valores_cartones ALTER COLUMN valor_alka TYPE NUMERIC;`;
+      await sql`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'valores_cartones' AND column_name = 'valor_alka'
+          ) THEN
+            UPDATE valores_cartones
+            SET alk0 = true
+            WHERE COALESCE(valor_alka, 0) = 0 AND COALESCE(valor_real, 0) > 0;
+          END IF;
+        END $$;
+      `;
+      await sql`DROP INDEX IF EXISTS valores_cartones_precio_alka_idx;`;
+      await sql`ALTER TABLE valores_cartones DROP COLUMN IF EXISTS precio_alka_uuid;`;
+      await sql`ALTER TABLE valores_cartones DROP COLUMN IF EXISTS valor_alka;`;
+      await sql`ALTER TABLE valores_cartones DROP COLUMN IF EXISTS inicio_editable;`;
       await sql`CREATE INDEX IF NOT EXISTS valores_cartones_sala_uuid_idx ON valores_cartones (sala_uuid);`;
       await sql`CREATE INDEX IF NOT EXISTS valores_cartones_precio_real_idx ON valores_cartones (precio_real_uuid);`;
-      await sql`CREATE INDEX IF NOT EXISTS valores_cartones_precio_alka_idx ON valores_cartones (precio_alka_uuid);`;
 
       await sql`
         CREATE TABLE IF NOT EXISTS configuracion_bingo (
