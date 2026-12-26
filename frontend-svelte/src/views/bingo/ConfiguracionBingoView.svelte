@@ -146,7 +146,7 @@
   function getDefaultCantidadesTipoBingo(tipo = "acumulados", cantidad = 3) {
     const isReservas = String(tipo || "").toLowerCase() === "reservas";
     const count = Math.min(50, Math.max(1, Math.trunc(Number(cantidad) || 3)));
-    const reservaDefaults = ["Gran Reserva", "Prima", "Diario"];
+    const reservaDefaults = ["Reserva", "Prima", "Diario"];
     const items = [];
     for (let i = 1; i <= count; i++) {
       items.push({
@@ -156,7 +156,7 @@
     }
     return {
       cantidad: count,
-      global: isReservas ? "Total Reservas" : "Total Acumulado",
+      global: isReservas ? "Gran Reserva" : "Total Acumulado",
       items
     };
   }
@@ -2103,7 +2103,7 @@
               id="modal-global-nombre"
               type="text"
               class="field-input"
-              placeholder={formTipoBingo === "reservas" ? "Ej. Total Reservas" : "Ej. Total Acumulado"}
+              placeholder={formTipoBingo === "reservas" ? "Ej. Gran Reserva" : "Ej. Total Acumulado"}
               bind:value={modalGlobalNombre}
             />
           </div>

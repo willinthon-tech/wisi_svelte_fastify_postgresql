@@ -10074,7 +10074,7 @@ export async function deleteLongitudSerieBingoModel(id) {
 function getDefaultCantidadesTipoBingo(tipo = 'acumulados', cantidad = 3) {
   const isReservas = String(tipo || '').toLowerCase() === 'reservas';
   const count = Math.min(50, Math.max(1, Math.trunc(Number(cantidad) || 3)));
-  const reservaDefaults = ['Gran Reserva', 'Prima', 'Diario'];
+  const reservaDefaults = ['Reserva', 'Prima', 'Diario'];
   const items = [];
   for (let i = 1; i <= count; i++) {
     const nombre = isReservas
@@ -10084,7 +10084,7 @@ function getDefaultCantidadesTipoBingo(tipo = 'acumulados', cantidad = 3) {
   }
   return {
     cantidad: count,
-    global: isReservas ? 'Total Reservas' : 'Total Acumulado',
+    global: isReservas ? 'Gran Reserva' : 'Total Acumulado',
     items
   };
 }
