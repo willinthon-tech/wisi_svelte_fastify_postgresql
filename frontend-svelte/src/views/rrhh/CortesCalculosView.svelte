@@ -6,12 +6,14 @@
   import { toBackendUrl, toEmployeePhotoUrl } from '../../config/api.config.js';
   import SmartMultiSelect from '../../components/common/SmartMultiSelect.svelte';
   import CachedImage from '../../components/common/CachedImage.svelte';
+  import { exportStyledXlsx } from '../../utils/excelExport.js';
 
   export let isPublic = false;
   export let corteId = null;
 
   let corte = null;
   let isLoading = true;
+  let isExportingExcel = false;
   let activeTab = 'marcajes'; // 'marcajes' | 'calculos' | 'puntualidad'
   let searchQuery = '';
   let selectedSalas = [];
@@ -322,6 +324,146 @@
 
   function handleBack() {
     navigateToRoute('rrhh/cortes');
+  }
+
+  function formatDateDDMMYYYY(val) {
+    if (!val) {
+      const now = new Date();
+      return `${String(now.getDate()).padStart(2, '0')}${String(now.getMonth() + 1).padStart(2, '0')}${now.getFullYear()}`;
+    }
+    const str = String(val).trim();
+    // Si viene como YYYY-MM-DD puro (sin hora), evitar desfase de zona horaria
+    const pureDate = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (pureDate) {
+      return `${pureDate[3]}${pureDate[2]}${pureDate[1]}`;
+    }
+    const dt = new Date(str);
+    if (!isNaN(dt.getTime())) {
+      return `${String(dt.getDate()).padStart(2, '0')}${String(dt.getMonth() + 1).padStart(2, '0')}${dt.getFullYear()}`;
+    }
+    const prefixDate = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (prefixDate) {
+      return `${prefixDate[3]}${prefixDate[2]}${prefixDate[1]}`;
+    }
+    const now = new Date();
+    return `${String(now.getDate()).padStart(2, '0')}${String(now.getMonth() + 1).padStart(2, '0')}${now.getFullYear()}`;
+  }
+
+  function normalizeSalaFileName(rawName) {
+    const cleaned = String(rawName || 'general')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    return cleaned || 'general';
+  }
+
+  function resolveExportSalaName() {
+    // Si hay una sola sala filtrada en el selector, usar ese nombre
+    if (selectedSalas && selectedSalas.length === 1) {
+      const found = (salaOptions || []).find(o => String(o.value) === String(selectedSalas[0]));
+      if (found?.label) return found.label;
+    }
+    if (selectedSalas && selectedSalas.length > 1) {
+      const labels = selectedSalas
+        .map(v => (salaOptions || []).find(o => String(o.value) === String(v))?.label)
+        .filter(Boolean);
+      if (labels.length === 1) return labels[0];
+      if (labels.length > 1) return `${labels.length}salas`;
+    }
+    if (salaOptions && salaOptions.length === 1 && salaOptions[0]?.label) {
+      return salaOptions[0].label;
+    }
+    if (corte?.salas_nombres && corte.salas_nombres.length === 1) {
+      return corte.salas_nombres[0];
+    }
+    if (corte?.sala_nombre) {
+      return corte.sala_nombre;
+    }
+    if (salaOptions && salaOptions.length > 1) {
+      return `${salaOptions.length}salas`;
+    }
+    return 'general';
+  }
+
+  async function handleExportCalculosExcel() {
+    if (isExportingExcel) return;
+    if (!filteredEmployees || filteredEmployees.length === 0) {
+      triggerToast('No hay registros en Cálculos para exportar', 'warning');
+      return;
+    }
+    isExportingExcel = true;
+    try {
+      const corteRegDate = formatDateDDMMYYYY(corte?.created_at || corte?.fecha_registro || corte?.fecha_desde);
+      const salaSlug = normalizeSalaFileName(resolveExportSalaName());
+      const now = new Date();
+      const exportStamp =
+        `${String(now.getDate()).padStart(2, '0')}` +
+        `${String(now.getMonth() + 1).padStart(2, '0')}` +
+        `${now.getFullYear()}` +
+        `${String(now.getHours()).padStart(2, '0')}` +
+        `${String(now.getMinutes()).padStart(2, '0')}`;
+      const fileName = `${corteRegDate}_${salaSlug}_${exportStamp}.xlsx`;
+
+      const columns = [
+        { header: 'Cédula', key: 'cedula', align: 'left', minWidth: 14 },
+        { header: 'Nombre', key: 'nombre', align: 'left', bold: true, minWidth: 26 },
+        { header: 'Cargo', key: 'cargo', align: 'left', minWidth: 22 },
+        { header: 'Diurnos', key: 'diurnos', align: 'center', minWidth: 11 },
+        { header: 'Nocturnos', key: 'nocturnos', align: 'center', minWidth: 12 },
+        { header: 'Horas Diurnas', key: 'horasDiurnas', align: 'center', minWidth: 15 },
+        { header: 'Horas Nocturnas', key: 'horasNocturnas', align: 'center', minWidth: 16 },
+        { header: 'Diferencia Horas', key: 'diferenciaHoras', align: 'center', minWidth: 17 },
+        { header: 'Domingos', key: 'domingos', align: 'center', minWidth: 11 },
+        { header: 'Feriados', key: 'feriados', align: 'center', minWidth: 11 },
+        { header: excLabels.faltaInjustificada.code, key: 'faltaInjustificada', align: 'center', minWidth: 9 },
+        { header: excLabels.justificativo.code, key: 'justificativo', align: 'center', minWidth: 9 },
+        { header: excLabels.nuevoIngreso.code, key: 'nuevoIngreso', align: 'center', minWidth: 9 },
+        { header: excLabels.permisoNoRemunerado.code, key: 'permisoNoRemunerado', align: 'center', minWidth: 9 },
+        { header: excLabels.permisoRemunerado.code, key: 'permisoRemunerado', align: 'center', minWidth: 9 },
+        { header: excLabels.reposoIvss.code, key: 'reposoIvss', align: 'center', minWidth: 9 },
+        { header: excLabels.retirado.code, key: 'retirado', align: 'center', minWidth: 9 },
+        { header: excLabels.suspendido.code, key: 'suspendido', align: 'center', minWidth: 9 },
+        { header: excLabels.otroNegocio.code, key: 'otroNegocio', align: 'center', minWidth: 9 },
+        { header: excLabels.vacaciones.code, key: 'vacaciones', align: 'center', minWidth: 9 }
+      ];
+
+      const rows = filteredEmployees.map((emp) => ({
+        cedula: emp.cedula || (emp.id ? `#${emp.id}` : ''),
+        nombre: emp.nombre || '',
+        cargo: emp.cargo || 'Personal',
+        diurnos: Number(emp.diurnosCount || 0),
+        nocturnos: Number(emp.nocturnosCount || 0),
+        horasDiurnas: emp.horasDiurnasStr || '00:00',
+        horasNocturnas: emp.horasNocturnasStr || '00:00',
+        diferenciaHoras: emp.diffHorasStr || '00:00',
+        domingos: Number(emp.domingosCount || 0),
+        feriados: Number(emp.feriadosCount || 0),
+        faltaInjustificada: Number(emp.faltaInjustificadaCount || 0),
+        justificativo: Number(emp.justificativoCount || 0),
+        nuevoIngreso: Number(emp.nuevoIngresoCount || 0),
+        permisoNoRemunerado: Number(emp.permisoNoRemuneradoCount || 0),
+        permisoRemunerado: Number(emp.permisoRemuneradoCount || 0),
+        reposoIvss: Number(emp.reposoIvssCount || 0),
+        retirado: Number(emp.retiradoCount || 0),
+        suspendido: Number(emp.suspendidoCount || 0),
+        otroNegocio: Number(emp.otroNegocioCount || 0),
+        vacaciones: Number(emp.vacacionesCount || 0)
+      }));
+
+      await exportStyledXlsx({
+        fileName,
+        sheetName: 'Calculos',
+        columns,
+        rows
+      });
+      triggerToast(`Excel exportado: ${fileName}`, 'success');
+    } catch (err) {
+      console.error('Error exportando Cálculos a Excel:', err);
+      triggerToast('No se pudo generar el archivo Excel', 'error');
+    } finally {
+      isExportingExcel = false;
+    }
   }
 
   function computeCalculos(corteObj) {
@@ -1061,16 +1203,36 @@
         </button>
       </div>
 
-      <div class="search-wrap">
-        <input
-          type="text"
-          placeholder="Buscar empleado por nombre, cédula o cargo..."
-          bind:value={searchQuery}
-          class="search-input"
-        />
-        {#if searchQuery}
-          <button type="button" class="clear-search" on:click={() => searchQuery = ''}>✕</button>
+      <div class="toolbar-right">
+        {#if activeTab === 'calculos'}
+          <button
+            type="button"
+            class="btn-export-excel"
+            on:click={handleExportCalculosExcel}
+            disabled={isExportingExcel || filteredEmployees.length === 0}
+            title="Exportar tabla de Cálculos a Excel (.xlsx)"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <path d="M12 18v-6" />
+              <path d="m9 15 3 3 3-3" />
+            </svg>
+            <span>{isExportingExcel ? 'Exportando...' : 'Exportar'}</span>
+          </button>
         {/if}
+
+        <div class="search-wrap">
+          <input
+            type="text"
+            placeholder="Buscar empleado por nombre, cédula o cargo..."
+            bind:value={searchQuery}
+            class="search-input"
+          />
+          {#if searchQuery}
+            <button type="button" class="clear-search" on:click={() => searchQuery = ''}>✕</button>
+          {/if}
+        </div>
       </div>
     </div>
 
@@ -1728,6 +1890,44 @@
     color: #ffffff;
     border-color: #166534;
     box-shadow: 0 2px 4px rgba(21, 128, 61, 0.25);
+  }
+
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .btn-export-excel {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 14px;
+    background: #15803d;
+    color: #ffffff;
+    border: 1px solid #166534;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 2px 4px rgba(21, 128, 61, 0.22);
+    transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+  }
+
+  .btn-export-excel:hover:not(:disabled) {
+    background: #166534;
+    box-shadow: 0 3px 6px rgba(21, 128, 61, 0.28);
+    transform: translateY(-1px);
+  }
+
+  .btn-export-excel:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
   }
 
   .search-wrap {
