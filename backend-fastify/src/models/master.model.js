@@ -1214,6 +1214,8 @@ export function buildAttlogConditions(options = {}) {
   if (cleanSearch) {
     const pattern = `%${cleanSearch}%`;
     conds.push(sql`(
+      LOWER(COALESCE(e.nombre, '')) LIKE ${pattern} OR
+      LOWER(COALESCE(e.cedula, '')) LIKE ${pattern} OR
       LOWER(COALESCE(a.nombre, '')) LIKE ${pattern} OR
       LOWER(COALESCE(a.employee_no, '')) LIKE ${pattern} OR
       LOWER(COALESCE(d.nombre, '')) LIKE ${pattern} OR
@@ -1288,6 +1290,58 @@ export function buildAttlogConditions(options = {}) {
   return conds;
 }
 
+// Helper CTE O(N) para unir attlogs con empleados vía Hash Join (reemplaza el antiguo LATERAL O(N*M))
+function buildEmpDedupCteSql() {
+  return sql`
+    emp_dedup AS (
+      SELECT DISTINCT ON (norm_key)
+        norm_key,
+        uuid, cedula, nombre, foto, sexo, fecha_ingreso, fecha_nacimiento, cargo_uuid, activo
+      FROM (
+        SELECT
+          REPLACE(REPLACE(UPPER(TRIM(COALESCE(cedula, ''))), 'V', ''), '-', '') AS norm_key,
+          uuid, cedula, nombre, foto, sexo, fecha_ingreso, fecha_nacimiento, cargo_uuid, activo
+        FROM empleados
+        WHERE NULLIF(TRIM(cedula), '') IS NOT NULL
+        UNION ALL
+        SELECT
+          REPLACE(REPLACE(UPPER(TRIM(CAST(uuid AS TEXT))), 'V', ''), '-', '') AS norm_key,
+          uuid, cedula, nombre, foto, sexo, fecha_ingreso, fecha_nacimiento, cargo_uuid, activo
+        FROM empleados
+      ) raw_emp
+      WHERE norm_key <> ''
+      ORDER BY norm_key, activo DESC, uuid DESC
+    )
+  `;
+}
+
+function needsEmployeeJoinForAttlogs(filterOpts = {}, search = '') {
+  const {
+    estatusEmpleados,
+    sexo,
+    departamentoIds,
+    areaIds,
+    cargoIds
+  } = filterOpts || {};
+  return Boolean(
+    String(search || '').trim() ||
+    (Array.isArray(estatusEmpleados) && estatusEmpleados.length > 0) ||
+    (Array.isArray(sexo) && sexo.length > 0) ||
+    toUuidArray(departamentoIds).length > 0 ||
+    toUuidArray(areaIds).length > 0 ||
+    toUuidArray(cargoIds).length > 0
+  );
+}
+
+// Caché corta en memoria (15s) para opciones de filtros de marcajes
+const attlogsFilterOptionsCache = new Map();
+const ATTLOGS_FILTER_CACHE_TTL_MS = 15000;
+const ATTLOGS_FILTER_CACHE_MAX = 40;
+
+export function clearAttlogsFilterOptionsCache() {
+  attlogsFilterOptionsCache.clear();
+}
+
 export async function getLatestAttlogsModel(
   limit = 10,
   offset = 0,
@@ -1318,51 +1372,85 @@ export async function getLatestAttlogsModel(
   const orderDirection = String(sortDir).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
   if (isPgConnected && sql) {
-    const whereConditions = buildAttlogConditions({
+    const mergedFilterOpts = {
       ...filterOpts,
       salaIds: (salaIds && salaIds.length > 0) ? salaIds : filterOpts.salaIds,
       search
-    });
+    };
+    const whereConditions = buildAttlogConditions(mergedFilterOpts);
 
     const whereClause = whereConditions.length > 0
       ? sql`WHERE ${whereConditions.reduce((acc, cond) => sql`${acc} AND ${cond}`)}`
       : sql``;
 
     const orderClause = sql.unsafe(`ORDER BY ${sortCol} ${orderDirection}, a.uuid DESC`);
+    const needEmpForFilter = needsEmployeeJoinForAttlogs(mergedFilterOpts, search);
+    const empCte = buildEmpDedupCteSql();
 
-    const rows = await sql`
-      SELECT a.uuid, a.uuid AS id, a.attendancestatus, a.currentverifymode, a.employee_no, to_char(a.event_time AT TIME ZONE ${tz}, 'YYYY-MM-DD HH24:MI:SS') AS event_time,
-             COALESCE(NULLIF(TRIM(e.nombre), ''), NULLIF(TRIM(a.nombre), ''), 'Empleado ' || a.employee_no) AS nombre,
-             a.dispositivo_uuid, a.dispositivo_uuid AS dispositivo_id, d.nombre AS dispositivo_nombre, d.sala_uuid, d.sala_uuid AS sala_id, s.nombre AS sala_nombre,
-             e.uuid AS empleado_uuid, e.uuid AS empleado_id, e.cedula, e.foto AS empleado_foto, e.sexo, 
-             to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso, 
-             to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
-             c.uuid AS cargo_uuid, c.uuid AS cargo_id, c.nombre AS cargo_nombre,
-             ar.uuid AS area_uuid, ar.uuid AS area_id, ar.nombre AS area_nombre,
-             dep.uuid AS departamento_uuid, dep.uuid AS departamento_id, dep.nombre AS departamento_nombre,
-             a.has_photo,
-             (SELECT count(*)::int FROM attlogs a2 WHERE a2.employee_no = a.employee_no AND LOWER(COALESCE(a2.attendancestatus, '')) IN ('checkin', 'checkout')) AS total_employee_attlogs
-      FROM attlogs a
-      LEFT JOIN LATERAL (
-        SELECT e.uuid, e.cedula, e.nombre, e.foto, e.sexo, e.fecha_ingreso, e.fecha_nacimiento, e.cargo_uuid, e.activo
-        FROM empleados e
-        WHERE NULLIF(TRIM(a.employee_no), '') IS NOT NULL
-          AND (
-            REPLACE(REPLACE(UPPER(COALESCE(a.employee_no, '')), 'V', ''), '-', '') = REPLACE(REPLACE(UPPER(COALESCE(e.cedula, '')), 'V', ''), '-', '')
-            OR a.employee_no = CAST(e.uuid AS TEXT)
-          )
-        ORDER BY e.activo DESC, e.uuid DESC
-        LIMIT 1
-      ) e ON TRUE
-      LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-      LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-      LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-      LEFT JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-      LEFT JOIN salas s ON d.sala_uuid = s.uuid
-      ${whereClause}
-      ${orderClause}
-      LIMIT ${numLimit} OFFSET ${numOffset}
-    `;
+    let rows;
+    if (!needEmpForFilter) {
+      // Ruta ultrarrápida: primero pagina los LIMIT registros de attlogs y solo enriquece esos N registros con empleados/cargos/areas/dep
+      rows = await sql`
+        WITH ${empCte},
+        paged AS (
+          SELECT a.uuid, a.attendancestatus, a.currentverifymode, a.employee_no, a.event_time,
+                 a.nombre AS raw_nombre, a.dispositivo_uuid, a.has_photo,
+                 d.nombre AS dispositivo_nombre, d.sala_uuid, s.nombre AS sala_nombre
+          FROM attlogs a
+          LEFT JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
+          LEFT JOIN salas s ON d.sala_uuid = s.uuid
+          ${whereClause}
+          ${orderClause}
+          LIMIT ${numLimit} OFFSET ${numOffset}
+        )
+        SELECT p.uuid, p.uuid AS id, p.attendancestatus, p.currentverifymode, p.employee_no,
+               to_char(p.event_time AT TIME ZONE ${tz}, 'YYYY-MM-DD HH24:MI:SS') AS event_time,
+               COALESCE(NULLIF(TRIM(e.nombre), ''), NULLIF(TRIM(p.raw_nombre), ''), 'Empleado ' || p.employee_no) AS nombre,
+               p.dispositivo_uuid, p.dispositivo_uuid AS dispositivo_id, p.dispositivo_nombre,
+               p.sala_uuid, p.sala_uuid AS sala_id, p.sala_nombre,
+               e.uuid AS empleado_uuid, e.uuid AS empleado_id, e.cedula, e.foto AS empleado_foto, e.sexo,
+               to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
+               to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
+               c.uuid AS cargo_uuid, c.uuid AS cargo_id, c.nombre AS cargo_nombre,
+               ar.uuid AS area_uuid, ar.uuid AS area_id, ar.nombre AS area_nombre,
+               dep.uuid AS departamento_uuid, dep.uuid AS departamento_id, dep.nombre AS departamento_nombre,
+               p.has_photo
+        FROM paged p
+        LEFT JOIN emp_dedup e
+          ON e.norm_key = REPLACE(REPLACE(UPPER(TRIM(COALESCE(p.employee_no, ''))), 'V', ''), '-', '')
+        LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
+        LEFT JOIN areas ar ON c.area_uuid = ar.uuid
+        LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
+      `;
+    } else {
+      // Ruta con filtros de empleado/depto/área/cargo/sexo/búsqueda: Hash Join O(N) en lugar de LATERAL O(N*M)
+      rows = await sql`
+        WITH ${empCte}
+        SELECT a.uuid, a.uuid AS id, a.attendancestatus, a.currentverifymode, a.employee_no,
+               to_char(a.event_time AT TIME ZONE ${tz}, 'YYYY-MM-DD HH24:MI:SS') AS event_time,
+               COALESCE(NULLIF(TRIM(e.nombre), ''), NULLIF(TRIM(a.nombre), ''), 'Empleado ' || a.employee_no) AS nombre,
+               a.dispositivo_uuid, a.dispositivo_uuid AS dispositivo_id, d.nombre AS dispositivo_nombre,
+               d.sala_uuid, d.sala_uuid AS sala_id, s.nombre AS sala_nombre,
+               e.uuid AS empleado_uuid, e.uuid AS empleado_id, e.cedula, e.foto AS empleado_foto, e.sexo,
+               to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
+               to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
+               c.uuid AS cargo_uuid, c.uuid AS cargo_id, c.nombre AS cargo_nombre,
+               ar.uuid AS area_uuid, ar.uuid AS area_id, ar.nombre AS area_nombre,
+               dep.uuid AS departamento_uuid, dep.uuid AS departamento_id, dep.nombre AS departamento_nombre,
+               a.has_photo
+        FROM attlogs a
+        LEFT JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
+        LEFT JOIN salas s ON d.sala_uuid = s.uuid
+        LEFT JOIN emp_dedup e
+          ON e.norm_key = REPLACE(REPLACE(UPPER(TRIM(COALESCE(a.employee_no, ''))), 'V', ''), '-', '')
+        LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
+        LEFT JOIN areas ar ON c.area_uuid = ar.uuid
+        LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
+        ${whereClause}
+        ${orderClause}
+        LIMIT ${numLimit} OFFSET ${numOffset}
+      `;
+    }
 
     // Deduplicate as defense in depth: guarantees strict ID uniqueness in backend output
     const seenIds = new Set();
@@ -1373,6 +1461,27 @@ export async function getLatestAttlogsModel(
         uniqueRows.push(row);
       }
     }
+
+    // Calcular total_employee_attlogs en 1 solo lote (solo cuando limit <= 5, ej. tarjeta de último marcaje en Dashboard)
+    if (uniqueRows.length > 0 && numLimit <= 5) {
+      const empNos = Array.from(new Set(uniqueRows.map(r => r.employee_no).filter(Boolean)));
+      if (empNos.length > 0) {
+        try {
+          const cntRows = await sql`
+            SELECT employee_no, COUNT(*)::int AS cnt
+            FROM attlogs
+            WHERE employee_no = ANY(${empNos}::text[])
+              AND LOWER(COALESCE(attendancestatus, '')) IN ('checkin', 'checkout')
+            GROUP BY employee_no
+          `;
+          const cntMap = new Map(cntRows.map(r => [r.employee_no, r.cnt]));
+          for (const row of uniqueRows) {
+            row.total_employee_attlogs = cntMap.get(row.employee_no) || 0;
+          }
+        } catch (_) {}
+      }
+    }
+
     return uniqueRows;
   }
 
@@ -1391,32 +1500,37 @@ export async function getLatestAttlogsModel(
 
 export async function getAttlogsCountModel(salaIds = null, search = '', filterOpts = {}) {
   if (isPgConnected && sql) {
-    const whereConditions = buildAttlogConditions({
+    const mergedFilterOpts = {
       ...filterOpts,
       salaIds: (salaIds && salaIds.length > 0) ? salaIds : filterOpts.salaIds,
       search
-    });
+    };
+    const whereConditions = buildAttlogConditions(mergedFilterOpts);
 
     const whereClause = whereConditions.length > 0
       ? sql`WHERE ${whereConditions.reduce((acc, cond) => sql`${acc} AND ${cond}`)}`
       : sql``;
 
+    const needEmpForFilter = needsEmployeeJoinForAttlogs(mergedFilterOpts, search);
+    if (!needEmpForFilter) {
+      const res = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM attlogs a
+        LEFT JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
+        ${whereClause}
+      `;
+      return res[0]?.total || 0;
+    }
+
+    const empCte = buildEmpDedupCteSql();
     const res = await sql`
-      SELECT COUNT(DISTINCT a.uuid)::int AS total
+      WITH ${empCte}
+      SELECT COUNT(*)::int AS total
       FROM attlogs a
       LEFT JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
       LEFT JOIN salas s ON d.sala_uuid = s.uuid
-      LEFT JOIN LATERAL (
-        SELECT e.uuid, e.cargo_uuid, e.activo, e.sexo
-        FROM empleados e
-        WHERE NULLIF(TRIM(a.employee_no), '') IS NOT NULL
-          AND (
-            REPLACE(REPLACE(UPPER(COALESCE(a.employee_no, '')), 'V', ''), '-', '') = REPLACE(REPLACE(UPPER(COALESCE(e.cedula, '')), 'V', ''), '-', '')
-            OR a.employee_no = CAST(e.uuid AS TEXT)
-          )
-        ORDER BY e.activo DESC, e.uuid DESC
-        LIMIT 1
-      ) e ON TRUE
+      LEFT JOIN emp_dedup e
+        ON e.norm_key = REPLACE(REPLACE(UPPER(TRIM(COALESCE(a.employee_no, ''))), 'V', ''), '-', '')
       LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
       LEFT JOIN areas ar ON c.area_uuid = ar.uuid
       LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
@@ -1430,413 +1544,383 @@ export async function getAttlogsCountModel(salaIds = null, search = '', filterOp
 
 export async function getAttlogsFilterOptionsModel(options = {}) {
   if (isPgConnected && sql) {
-    const lateralJoin = sql`
-      LEFT JOIN LATERAL (
-        SELECT e.uuid, e.cargo_uuid, e.activo, e.sexo
-        FROM empleados e
-        WHERE NULLIF(TRIM(a.employee_no), '') IS NOT NULL
-          AND (
-            REPLACE(REPLACE(UPPER(COALESCE(a.employee_no, '')), 'V', ''), '-', '') = REPLACE(REPLACE(UPPER(COALESCE(e.cedula, '')), 'V', ''), '-', '')
-            OR a.employee_no = CAST(e.uuid AS TEXT)
-          )
-        ORDER BY e.activo DESC, e.uuid DESC
-        LIMIT 1
-      ) e ON TRUE
+    const validUserSalas = toUuidArray(options.userSalaIds);
+    const validSalas = toUuidArray(options.salaIds);
+    const validDevs = toUuidArray(options.dispositivoIds);
+    const validDeps = toUuidArray(options.departamentoIds);
+    const validAreas = toUuidArray(options.areaIds);
+    const validCargos = toUuidArray(options.cargoIds);
+    const cleanSearch = String(options.search || '').trim().toLowerCase();
+
+    const estadosKeys = Array.from(new Set((options.estados || []).map(est => {
+      const e = String(est).toLowerCase().trim();
+      if (e === 'checkin' || e === 'entrada') return 'checkin';
+      if (e === 'checkout' || e === 'salida') return 'checkout';
+      if (e === 'undefined' || e === 'otros' || e === 'indefinido' || e === 'puerta' || e.includes('puerta')) return 'undefined';
+      return null;
+    }).filter(Boolean)));
+
+    const vmKeys = Array.from(new Set((options.verifyModes || []).map(mode => {
+      const m = String(mode).toLowerCase().trim();
+      if (m === 'cardorface' || m === 'faceorcard' || m === 'facial_carnet') return 'cardorface';
+      if (m === 'face' || m === 'facial') return 'face';
+      if (m === 'card' || m === 'tarjeta' || m === 'carnet') return 'card';
+      if (m === 'fingerprint' || m === 'finger' || m === 'huella') return 'fingerprint';
+      if (m === 'password' || m === 'pass' || m === 'contraseña') return 'password';
+      if (m === 'otros' || m === 'otro' || m === 'sin_tipo') return 'otros';
+      return null;
+    }).filter(Boolean)));
+
+    const rawPhotos = options.hasPhoto && options.hasPhoto !== 'all'
+      ? (Array.isArray(options.hasPhoto) ? options.hasPhoto : String(options.hasPhoto).split(',')).map(s => s.trim().toLowerCase())
+      : [];
+    const fotoKeys = [];
+    if (rawPhotos.some(p => p === 'con_foto' || p === 'true' || p === '1')) fotoKeys.push('con_foto');
+    if (rawPhotos.some(p => p === 'sin_foto' || p === 'false' || p === '0')) fotoKeys.push('sin_foto');
+
+    const empStatusKeys = Array.from(new Set((options.estatusEmpleados || []).map(est => {
+      const eStr = String(est).toLowerCase().trim();
+      if (eStr === 'activo' || eStr === 'activos') return 'activo';
+      if (eStr === 'desincorporado' || eStr === 'desincorporados' || eStr === 'inactivo') return 'desincorporado';
+      if (eStr === 'otros' || eStr === 'otro') return 'otros';
+      return null;
+    }).filter(Boolean)));
+
+    const sexoKeys = Array.from(new Set((options.sexo || []).map(sx => {
+      const sStr = String(sx).toLowerCase().trim();
+      if (sStr === 'f' || sStr === 'femenino' || sStr === 'mujer') return 'femenino';
+      if (sStr === 'm' || sStr === 'masculino' || sStr === 'hombre') return 'masculino';
+      if (sStr === 'otros' || sStr === 'otro') return 'otros';
+      return null;
+    }).filter(Boolean)));
+
+    // Clave de caché en memoria para evitar recomputar exactamente lo mismo en ráfagas
+    const cacheKey = JSON.stringify([
+      validUserSalas, validSalas, validDevs, estadosKeys, vmKeys,
+      fotoKeys, empStatusKeys, sexoKeys, validDeps, validAreas, validCargos, cleanSearch
+    ]);
+    const cached = attlogsFilterOptionsCache.get(cacheKey);
+    if (cached && (Date.now() - cached.ts) < ATTLOGS_FILTER_CACHE_TTL_MS) {
+      return cached.data;
+    }
+
+    const baseWhereParts = [];
+    if (validUserSalas.length > 0) {
+      baseWhereParts.push(sql`d.sala_uuid = ANY(${validUserSalas}::uuid[])`);
+    }
+    if (cleanSearch) {
+      const pattern = `%${cleanSearch}%`;
+      baseWhereParts.push(sql`(
+        LOWER(COALESCE(e.nombre, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(e.cedula, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(a.nombre, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(a.employee_no, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(d.nombre, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(s.nombre, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(c.nombre, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(ar.nombre, '')) LIKE ${pattern} OR
+        LOWER(COALESCE(dep.nombre, '')) LIKE ${pattern} OR
+        CAST(a.uuid AS TEXT) LIKE ${pattern}
+      )`);
+    }
+    const baseWhereClause = baseWhereParts.length > 0
+      ? sql`WHERE ${baseWhereParts.reduce((a, b) => sql`${a} AND ${b}`)}`
+      : sql``;
+
+    const mSalaExpr = validSalas.length > 0 ? sql`COALESCE(sala_uuid = ANY(${validSalas}::uuid[]), FALSE)` : sql`TRUE`;
+    const mDevExpr = validDevs.length > 0 ? sql`COALESCE(dispositivo_uuid = ANY(${validDevs}::uuid[]), FALSE)` : sql`TRUE`;
+    const mEstExpr = estadosKeys.length > 0 ? sql`(f_estado = ANY(${estadosKeys}::text[]))` : sql`TRUE`;
+    const mVmExpr = vmKeys.length > 0 ? sql`(f_vm = ANY(${vmKeys}::text[]))` : sql`TRUE`;
+    const mFotoExpr = (fotoKeys.length === 1) ? sql`(f_foto = ${fotoKeys[0]})` : sql`TRUE`;
+    const mEmpExpr = empStatusKeys.length > 0 ? sql`(f_emp_status = ANY(${empStatusKeys}::text[]))` : sql`TRUE`;
+    const mSexoExpr = sexoKeys.length > 0 ? sql`(f_sexo = ANY(${sexoKeys}::text[]))` : sql`TRUE`;
+    const mDepExpr = validDeps.length > 0 ? sql`COALESCE(dep_uuid = ANY(${validDeps}::uuid[]), FALSE)` : sql`TRUE`;
+    const mAreaExpr = validAreas.length > 0 ? sql`COALESCE(area_uuid = ANY(${validAreas}::uuid[]), FALSE)` : sql`TRUE`;
+    const mCargoExpr = validCargos.length > 0 ? sql`COALESCE(cargo_uuid = ANY(${validCargos}::uuid[]), FALSE)` : sql`TRUE`;
+
+    const empCte = buildEmpDedupCteSql();
+
+    // 1 sola consulta con 1 solo escaneo de attlogs + Hash Join con emp_dedup para las 10 facetas simultáneas
+    const facetQueryPromise = sql`
+      WITH ${empCte},
+      classified AS (
+        SELECT
+          d.sala_uuid,
+          a.dispositivo_uuid,
+          CASE
+            WHEN LOWER(COALESCE(a.attendancestatus, '')) = 'checkin' THEN 'checkin'
+            WHEN LOWER(COALESCE(a.attendancestatus, '')) = 'checkout' THEN 'checkout'
+            ELSE 'undefined'
+          END AS f_estado,
+          CASE
+            WHEN LOWER(COALESCE(a.currentverifymode, '')) IN ('cardorface', 'faceorcard') THEN 'cardorface'
+            WHEN LOWER(COALESCE(a.currentverifymode, '')) IN ('face', 'facial') THEN 'face'
+            WHEN LOWER(COALESCE(a.currentverifymode, '')) IN ('card', 'tarjeta', 'carnet') THEN 'card'
+            WHEN LOWER(COALESCE(a.currentverifymode, '')) LIKE '%finger%' OR LOWER(COALESCE(a.currentverifymode, '')) LIKE '%huella%' THEN 'fingerprint'
+            WHEN LOWER(COALESCE(a.currentverifymode, '')) LIKE '%pw%' OR LOWER(COALESCE(a.currentverifymode, '')) LIKE '%pass%' THEN 'password'
+            ELSE 'otros'
+          END AS f_vm,
+          CASE WHEN a.has_photo = TRUE THEN 'con_foto' ELSE 'sin_foto' END AS f_foto,
+          CASE
+            WHEN e.activo = TRUE THEN 'activo'
+            WHEN e.activo = FALSE THEN 'desincorporado'
+            ELSE 'otros'
+          END AS f_emp_status,
+          CASE
+            WHEN LOWER(COALESCE(e.sexo, '')) IN ('f', 'femenino', 'mujer') THEN 'femenino'
+            WHEN LOWER(COALESCE(e.sexo, '')) IN ('m', 'masculino', 'hombre') THEN 'masculino'
+            ELSE 'otros'
+          END AS f_sexo,
+          dep.uuid AS dep_uuid,
+          ar.uuid AS area_uuid,
+          c.uuid AS cargo_uuid
+        FROM attlogs a
+        LEFT JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
+        LEFT JOIN salas s ON d.sala_uuid = s.uuid
+        LEFT JOIN emp_dedup e
+          ON e.norm_key = REPLACE(REPLACE(UPPER(TRIM(COALESCE(a.employee_no, ''))), 'V', ''), '-', '')
+        LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
+        LEFT JOIN areas ar ON c.area_uuid = ar.uuid
+        LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
+        ${baseWhereClause}
+      ),
+      flagged AS (
+        SELECT
+          sala_uuid, dispositivo_uuid, f_estado, f_vm, f_foto, f_emp_status, f_sexo,
+          dep_uuid, area_uuid, cargo_uuid,
+          ${mSalaExpr} AS m_sala,
+          ${mDevExpr} AS m_dev,
+          ${mEstExpr} AS m_est,
+          ${mVmExpr} AS m_vm,
+          ${mFotoExpr} AS m_foto,
+          ${mEmpExpr} AS m_emp,
+          ${mSexoExpr} AS m_sexo,
+          ${mDepExpr} AS m_dep,
+          ${mAreaExpr} AS m_area,
+          ${mCargoExpr} AS m_cargo
+        FROM classified
+      ),
+      base AS MATERIALIZED (
+        SELECT *
+        FROM flagged
+        WHERE ((NOT m_sala)::int + (NOT m_dev)::int + (NOT m_est)::int + (NOT m_vm)::int + (NOT m_foto)::int +
+               (NOT m_emp)::int + (NOT m_sexo)::int + (NOT m_dep)::int + (NOT m_area)::int + (NOT m_cargo)::int) <= 1
+      )
+      SELECT 'sala' AS facet, CAST(sala_uuid AS TEXT) AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE sala_uuid IS NOT NULL AND m_dev AND m_est AND m_vm AND m_foto AND m_emp AND m_sexo AND m_dep AND m_area AND m_cargo
+      GROUP BY sala_uuid
+      UNION ALL
+      SELECT 'dev' AS facet, CAST(dispositivo_uuid AS TEXT) AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE dispositivo_uuid IS NOT NULL AND m_sala AND m_est AND m_vm AND m_foto AND m_emp AND m_sexo AND m_dep AND m_area AND m_cargo
+      GROUP BY dispositivo_uuid
+      UNION ALL
+      SELECT 'est' AS facet, f_estado AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE m_sala AND m_dev AND m_vm AND m_foto AND m_emp AND m_sexo AND m_dep AND m_area AND m_cargo
+      GROUP BY f_estado
+      UNION ALL
+      SELECT 'vm' AS facet, f_vm AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE m_sala AND m_dev AND m_est AND m_foto AND m_emp AND m_sexo AND m_dep AND m_area AND m_cargo
+      GROUP BY f_vm
+      UNION ALL
+      SELECT 'foto' AS facet, f_foto AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE m_sala AND m_dev AND m_est AND m_vm AND m_emp AND m_sexo AND m_dep AND m_area AND m_cargo
+      GROUP BY f_foto
+      UNION ALL
+      SELECT 'emp' AS facet, f_emp_status AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE m_sala AND m_dev AND m_est AND m_vm AND m_foto AND m_sexo AND m_dep AND m_area AND m_cargo
+      GROUP BY f_emp_status
+      UNION ALL
+      SELECT 'sexo' AS facet, f_sexo AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE m_sala AND m_dev AND m_est AND m_vm AND m_foto AND m_emp AND m_dep AND m_area AND m_cargo
+      GROUP BY f_sexo
+      UNION ALL
+      SELECT 'dep' AS facet, CAST(dep_uuid AS TEXT) AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE dep_uuid IS NOT NULL AND m_sala AND m_dev AND m_est AND m_vm AND m_foto AND m_emp AND m_sexo AND m_area AND m_cargo
+      GROUP BY dep_uuid
+      UNION ALL
+      SELECT 'area' AS facet, CAST(area_uuid AS TEXT) AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE area_uuid IS NOT NULL AND m_sala AND m_dev AND m_est AND m_vm AND m_foto AND m_emp AND m_sexo AND m_dep AND m_cargo
+      GROUP BY area_uuid
+      UNION ALL
+      SELECT 'cargo' AS facet, CAST(cargo_uuid AS TEXT) AS k, COUNT(*)::int AS cnt
+      FROM base
+      WHERE cargo_uuid IS NOT NULL AND m_sala AND m_dev AND m_est AND m_vm AND m_foto AND m_emp AND m_sexo AND m_dep AND m_area
+      GROUP BY cargo_uuid
     `;
 
-    const [salasRes, devRes, estRes, vmRes, fotoRes, empStatusRes, sexoRes, depRes, areaRes, cargoRes] = await Promise.all([
-      // 1. Salas Options: Always include all user's assigned salas, with dynamic matching count
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipSalas: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-
-        let allSalas;
-        const validUserSalas = toUuidArray(options.userSalaIds);
-        if (validUserSalas.length > 0) {
-          allSalas = await sql`SELECT s.uuid, s.uuid AS id, s.nombre FROM salas s WHERE s.uuid = ANY(${validUserSalas}::uuid[]) ORDER BY s.nombre ASC`;
-        } else {
-          allSalas = await sql`SELECT s.uuid, s.uuid AS id, s.nombre FROM salas s ORDER BY s.nombre ASC`;
-        }
-
-        const countsRes = await sql`
-          SELECT s.uuid, COUNT(DISTINCT a.uuid)::int AS count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-          GROUP BY s.uuid
-        `;
-        const countMap = new Map(countsRes.map(r => [r.uuid, r.count]));
-        const activeSalas = new Set(toUuidArray(options.salaIds));
-        return allSalas
-          .map(s => ({
-            id: s.uuid,
-            uuid: s.uuid,
-            nombre: s.nombre,
-            count: countMap.get(s.uuid) || 0
-          }))
-          .filter(s => s.count > 0 || activeSalas.has(s.uuid));
-      })(),
-
-      // 2. Dispositivos Options: Always include devices of assigned/selected salas, with dynamic matching count
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipDispositivos: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-
-        let devWhere = [];
-        const validSalas = toUuidArray(options.salaIds);
-        const validUserSalas = toUuidArray(options.userSalaIds);
-        if (validSalas.length > 0) {
-          devWhere.push(sql`d.sala_uuid = ANY(${validSalas}::uuid[])`);
-        } else if (validUserSalas.length > 0) {
-          devWhere.push(sql`d.sala_uuid = ANY(${validUserSalas}::uuid[])`);
-        }
-        const devWhereClause = devWhere.length > 0 ? sql`WHERE ${devWhere.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-
-        const allDevs = await sql`
-          SELECT d.uuid, d.uuid AS id, d.nombre, d.sala_uuid, d.sala_uuid AS sala_id, s.nombre AS sala_nombre
-          FROM dispositivos d
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${devWhereClause}
-          ORDER BY s.nombre ASC, d.nombre ASC
-        `;
-
-        const countsRes = await sql`
-          SELECT d.uuid, COUNT(DISTINCT a.uuid)::int AS count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-          GROUP BY d.uuid
-        `;
-        const countMap = new Map(countsRes.map(r => [r.uuid, r.count]));
-        const activeDevs = new Set(toUuidArray(options.dispositivoIds));
-        return allDevs
-          .map(d => ({
-            id: d.uuid,
-            uuid: d.uuid,
-            nombre: d.nombre,
-            sala_id: d.sala_uuid,
-            sala_uuid: d.sala_uuid,
-            sala_nombre: d.sala_nombre,
-            count: countMap.get(d.uuid) || 0
-          }))
-          .filter(d => d.count > 0 || activeDevs.has(d.uuid));
-      })(),
-
-      // 3. Estados Options (Entrada, Salida, Indefinido/Otros)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipEstados: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            COUNT(DISTINCT CASE WHEN LOWER(a.attendancestatus) = 'checkin' THEN a.uuid END)::int AS checkin_count,
-            COUNT(DISTINCT CASE WHEN LOWER(a.attendancestatus) = 'checkout' THEN a.uuid END)::int AS checkout_count,
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(a.attendancestatus, '')) NOT IN ('checkin', 'checkout') THEN a.uuid END)::int AS undefined_count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-        `;
-        const row = res[0] || {};
-        const activeEst = new Set((options.estados || []).map(String));
-        return [
-          { key: 'checkin', label: 'Entrada', count: row.checkin_count || 0 },
-          { key: 'checkout', label: 'Salida', count: row.checkout_count || 0 },
-          { key: 'undefined', label: 'Puerta / Otros', count: row.undefined_count || 0 }
-        ].filter(e => e.count > 0 || activeEst.has(e.key));
-      })(),
-
-      // 4. Verify Modes Options (Facial, Facial / Carnet, Tarjeta / Carnet, Huella, Otros)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipVerifyModes: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(a.currentverifymode, '')) IN ('face', 'facial') THEN a.uuid END)::int AS face_count,
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(a.currentverifymode, '')) IN ('cardorface', 'faceorcard') THEN a.uuid END)::int AS card_or_face_count,
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(a.currentverifymode, '')) IN ('card', 'tarjeta', 'carnet') THEN a.uuid END)::int AS card_count,
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(a.currentverifymode, '')) LIKE '%finger%' OR LOWER(COALESCE(a.currentverifymode, '')) LIKE '%huella%' THEN a.uuid END)::int AS finger_count,
-            COUNT(DISTINCT CASE WHEN a.currentverifymode IS NULL OR (
-              LOWER(COALESCE(a.currentverifymode, '')) NOT IN ('face', 'facial', 'card', 'tarjeta', 'carnet', 'cardorface', 'faceorcard') AND
-              LOWER(COALESCE(a.currentverifymode, '')) NOT LIKE '%finger%' AND
-              LOWER(COALESCE(a.currentverifymode, '')) NOT LIKE '%huella%' AND
-              LOWER(COALESCE(a.currentverifymode, '')) NOT LIKE '%pw%' AND
-              LOWER(COALESCE(a.currentverifymode, '')) NOT LIKE '%pass%'
-            ) THEN a.uuid END)::int AS otros_count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-        `;
-        const row = res[0] || {};
-        const activeVm = new Set((options.verifyModes || []).map(String));
-        return [
-          { key: 'face', label: 'Facial', count: row.face_count || 0 },
-          { key: 'cardorface', label: 'Facial / Carnet', count: row.card_or_face_count || 0 },
-          { key: 'card', label: 'Tarjeta / Carnet', count: row.card_count || 0 },
-          { key: 'fingerprint', label: 'Huella', count: row.finger_count || 0 },
-          { key: 'otros', label: 'Otros / Sin Tipo', count: row.otros_count || 0 }
-        ].filter(v => v.count > 0 || activeVm.has(v.key));
-      })(),
-
-      // 5. Fotos Guardadas en Attlogs (Con Foto / Sin Foto)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipHasPhoto: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            COUNT(DISTINCT CASE WHEN a.has_photo = TRUE THEN a.uuid END)::int AS con_foto_count,
-            COUNT(DISTINCT CASE WHEN a.has_photo = FALSE OR a.has_photo IS NULL THEN a.uuid END)::int AS sin_foto_count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-        `;
-        const row = res[0] || {};
-        const rawPhotos = Array.isArray(options.hasPhoto) ? options.hasPhoto : String(options.hasPhoto || '').split(',').map(s => s.trim().toLowerCase());
-        const activePhotos = new Set(rawPhotos);
-        return [
-          { key: 'con_foto', label: 'Con Foto Guardada', count: row.con_foto_count || 0 },
-          { key: 'sin_foto', label: 'Sin Foto', count: row.sin_foto_count || 0 }
-        ].filter(f => f.count > 0 || activePhotos.has(f.key));
-      })(),
-
-      // 6. Estatus Empleado (Activos, Desincorporados, Otros)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipEstatusEmpleados: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            COUNT(DISTINCT CASE WHEN e.activo = TRUE THEN a.uuid END)::int AS activos_count,
-            COUNT(DISTINCT CASE WHEN e.activo = FALSE THEN a.uuid END)::int AS desincorporados_count,
-            COUNT(DISTINCT CASE WHEN e.uuid IS NULL OR e.activo IS NULL THEN a.uuid END)::int AS otros_count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-        `;
-        const row = res[0] || {};
-        const activeSet = new Set((options.estatusEmpleados || []).map(String));
-        return [
-          { key: 'activo', label: 'Activos', count: row.activos_count || 0 },
-          { key: 'desincorporado', label: 'Desincorporados', count: row.desincorporados_count || 0 },
-          { key: 'otros', label: 'Otros / Sin Registro', count: row.otros_count || 0 }
-        ].filter(item => item.count > 0 || activeSet.has(item.key));
-      })(),
-
-      // 7. Sexo (Mujer, Hombre, Otros)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipSexo: true });
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(e.sexo, '')) IN ('f', 'femenino', 'mujer') THEN a.uuid END)::int AS mujer_count,
-            COUNT(DISTINCT CASE WHEN LOWER(COALESCE(e.sexo, '')) IN ('m', 'masculino', 'hombre') THEN a.uuid END)::int AS hombre_count,
-            COUNT(DISTINCT CASE WHEN e.uuid IS NULL OR e.sexo IS NULL OR LOWER(COALESCE(e.sexo, '')) NOT IN ('f', 'femenino', 'mujer', 'm', 'masculino', 'hombre') THEN a.uuid END)::int AS otros_count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
-          LEFT JOIN areas ar ON c.area_uuid = ar.uuid
-          LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          ${where}
-        `;
-        const row = res[0] || {};
-        const activeSet = new Set((options.sexo || []).map(String));
-        return [
-          { key: 'femenino', label: 'Mujer', count: row.mujer_count || 0 },
-          { key: 'masculino', label: 'Hombre', count: row.hombre_count || 0 },
-          { key: 'otros', label: 'Otros / Sin Definir', count: row.otros_count || 0 }
-        ].filter(item => item.count > 0 || activeSet.has(item.key));
-      })(),
-
-      // 8. Departamentos (Grouped by Sala)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipDepartamentos: true });
-        const validUserSalas = toUuidArray(options.userSalaIds);
-        const validSalas = toUuidArray(options.salaIds);
-        if (validUserSalas.length > 0) {
-          conds.push(sql`dep.sala_uuid = ANY(${validUserSalas}::uuid[])`);
-        }
-        if (validSalas.length > 0) {
-          conds.push(sql`dep.sala_uuid = ANY(${validSalas}::uuid[])`);
-        }
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            dep.uuid, 
-            dep.uuid AS id,
-            dep.nombre, 
-            COALESCE(s_dep.nombre, s.nombre, 'Sin Sala') AS sala_nombre, 
-            COUNT(DISTINCT a.uuid)::int AS count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          JOIN cargos c ON e.cargo_uuid = c.uuid
-          JOIN areas ar ON c.area_uuid = ar.uuid
-          JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          LEFT JOIN salas s_dep ON dep.sala_uuid = s_dep.uuid
-          ${where}
-          GROUP BY dep.uuid, dep.nombre, s_dep.nombre, s.nombre
-          ORDER BY count DESC
-        `;
-        const aggMap = new Map();
-        for (const r of res) {
-          const u = r.uuid;
-          if (!aggMap.has(u)) {
-            aggMap.set(u, {
-              id: u,
-              uuid: u,
-              nombre: r.nombre,
-              sala_nombre: r.sala_nombre,
-              count: 0
-            });
-          }
-          aggMap.get(u).count += Number(r.count) || 0;
-        }
-        const activeSet = new Set(toUuidArray(options.departamentoIds));
-        return Array.from(aggMap.values())
-          .filter(r => r.count > 0 || activeSet.has(r.uuid))
-          .sort((a, b) => b.count - a.count);
-      })(),
-
-      // 9. Áreas (Grouped by Departamento and Sala)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipAreas: true });
-        const validUserSalas = toUuidArray(options.userSalaIds);
-        const validSalas = toUuidArray(options.salaIds);
-        if (validUserSalas.length > 0) {
-          conds.push(sql`dep.sala_uuid = ANY(${validUserSalas}::uuid[])`);
-        }
-        if (validSalas.length > 0) {
-          conds.push(sql`dep.sala_uuid = ANY(${validSalas}::uuid[])`);
-        }
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            ar.uuid, 
-            ar.uuid AS id,
-            ar.nombre, 
-            COALESCE(dep.nombre, 'Sin Departamento') AS departamento_nombre, 
-            COALESCE(s_dep.nombre, s.nombre, 'Sin Sala') AS sala_nombre,
-            COUNT(DISTINCT a.uuid)::int AS count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          JOIN cargos c ON e.cargo_uuid = c.uuid
-          JOIN areas ar ON c.area_uuid = ar.uuid
-          JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          LEFT JOIN salas s_dep ON dep.sala_uuid = s_dep.uuid
-          ${where}
-          GROUP BY ar.uuid, ar.nombre, dep.nombre, s_dep.nombre, s.nombre
-          ORDER BY count DESC
-        `;
-        const aggMap = new Map();
-        for (const r of res) {
-          const u = r.uuid;
-          if (!aggMap.has(u)) {
-            aggMap.set(u, {
-              id: u,
-              uuid: u,
-              nombre: r.nombre,
-              departamento_nombre: r.departamento_nombre,
-              sala_nombre: r.sala_nombre,
-              count: 0
-            });
-          }
-          aggMap.get(u).count += Number(r.count) || 0;
-        }
-        const activeSet = new Set(toUuidArray(options.areaIds));
-        return Array.from(aggMap.values())
-          .filter(r => r.count > 0 || activeSet.has(r.uuid))
-          .sort((a, b) => b.count - a.count);
-      })(),
-
-      // 10. Cargos (Grouped by Área, Departamento and Sala)
-      (async () => {
-        const conds = buildAttlogConditions({ ...options, skipCargos: true });
-        const validUserSalas = toUuidArray(options.userSalaIds);
-        const validSalas = toUuidArray(options.salaIds);
-        if (validUserSalas.length > 0) {
-          conds.push(sql`dep.sala_uuid = ANY(${validUserSalas}::uuid[])`);
-        }
-        if (validSalas.length > 0) {
-          conds.push(sql`dep.sala_uuid = ANY(${validSalas}::uuid[])`);
-        }
-        const where = conds.length > 0 ? sql`WHERE ${conds.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
-        const res = await sql`
-          SELECT 
-            c.uuid, 
-            c.uuid AS id,
-            c.nombre, 
-            COALESCE(ar.nombre, 'Sin Área') AS area_nombre, 
-            COALESCE(dep.nombre, 'Sin Departamento') AS departamento_nombre,
-            COALESCE(s_dep.nombre, s.nombre, 'Sin Sala') AS sala_nombre,
-            COUNT(DISTINCT a.uuid)::int AS count
-          FROM attlogs a
-          JOIN dispositivos d ON a.dispositivo_uuid = d.uuid
-          LEFT JOIN salas s ON d.sala_uuid = s.uuid
-          ${lateralJoin}
-          JOIN cargos c ON e.cargo_uuid = c.uuid
-          JOIN areas ar ON c.area_uuid = ar.uuid
-          JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
-          LEFT JOIN salas s_dep ON dep.sala_uuid = s_dep.uuid
-          ${where}
-          GROUP BY c.uuid, c.nombre, ar.nombre, dep.nombre, s_dep.nombre, s.nombre
-          ORDER BY count DESC
-        `;
-        const aggMap = new Map();
-        for (const r of res) {
-          const u = r.uuid;
-          if (!aggMap.has(u)) {
-            aggMap.set(u, {
-              id: u,
-              uuid: u,
-              nombre: r.nombre,
-              area_nombre: r.area_nombre,
-              departamento_nombre: r.departamento_nombre,
-              sala_nombre: r.sala_nombre,
-              count: 0
-            });
-          }
-          aggMap.get(u).count += Number(r.count) || 0;
-        }
-        const activeSet = new Set(toUuidArray(options.cargoIds));
-        return Array.from(aggMap.values())
-          .filter(r => r.count > 0 || activeSet.has(r.uuid))
-          .sort((a, b) => b.count - a.count);
-      })()
+    // Metadatos livianos (tablas maestras pequeñas <200 filas)
+    const metaQueryPromise = Promise.all([
+      validUserSalas.length > 0
+        ? sql`SELECT s.uuid, s.nombre FROM salas s WHERE s.uuid = ANY(${validUserSalas}::uuid[]) ORDER BY s.nombre ASC`
+        : sql`SELECT s.uuid, s.nombre FROM salas s ORDER BY s.nombre ASC`,
+      (validSalas.length > 0 || validUserSalas.length > 0)
+        ? sql`
+            SELECT d.uuid, d.nombre, d.sala_uuid, s.nombre AS sala_nombre
+            FROM dispositivos d
+            LEFT JOIN salas s ON d.sala_uuid = s.uuid
+            WHERE d.sala_uuid = ANY(${validSalas.length > 0 ? validSalas : validUserSalas}::uuid[])
+            ORDER BY s.nombre ASC, d.nombre ASC
+          `
+        : sql`
+            SELECT d.uuid, d.nombre, d.sala_uuid, s.nombre AS sala_nombre
+            FROM dispositivos d
+            LEFT JOIN salas s ON d.sala_uuid = s.uuid
+            ORDER BY s.nombre ASC, d.nombre ASC
+          `,
+      sql`
+        SELECT dep.uuid, dep.nombre, COALESCE(s.nombre, 'Sin Sala') AS sala_nombre
+        FROM departamentos dep
+        LEFT JOIN salas s ON dep.sala_uuid = s.uuid
+      `,
+      sql`
+        SELECT ar.uuid, ar.nombre, COALESCE(dep.nombre, 'Sin Departamento') AS departamento_nombre, COALESCE(s.nombre, 'Sin Sala') AS sala_nombre
+        FROM areas ar
+        LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
+        LEFT JOIN salas s ON dep.sala_uuid = s.uuid
+      `,
+      sql`
+        SELECT c.uuid, c.nombre, COALESCE(ar.nombre, 'Sin Área') AS area_nombre, COALESCE(dep.nombre, 'Sin Departamento') AS departamento_nombre, COALESCE(s.nombre, 'Sin Sala') AS sala_nombre
+        FROM cargos c
+        LEFT JOIN areas ar ON c.area_uuid = ar.uuid
+        LEFT JOIN departamentos dep ON ar.departamento_uuid = dep.uuid
+        LEFT JOIN salas s ON dep.sala_uuid = s.uuid
+      `
     ]);
 
-    return {
+    const [facetRows, [allSalas, allDevs, allDeps, allAreas, allCargos]] = await Promise.all([
+      facetQueryPromise,
+      metaQueryPromise
+    ]);
+
+    const countsByFacet = {
+      sala: new Map(),
+      dev: new Map(),
+      est: new Map(),
+      vm: new Map(),
+      foto: new Map(),
+      emp: new Map(),
+      sexo: new Map(),
+      dep: new Map(),
+      area: new Map(),
+      cargo: new Map()
+    };
+    for (const r of facetRows) {
+      if (countsByFacet[r.facet] && r.k != null) {
+        countsByFacet[r.facet].set(String(r.k), Number(r.cnt) || 0);
+      }
+    }
+
+    const activeSalasSet = new Set(validSalas);
+    const salasRes = allSalas
+      .map(s => ({
+        id: s.uuid,
+        uuid: s.uuid,
+        nombre: s.nombre,
+        count: countsByFacet.sala.get(String(s.uuid)) || 0
+      }))
+      .filter(s => s.count > 0 || activeSalasSet.has(s.uuid))
+      .sort((a, b) => b.count - a.count);
+
+    const activeDevsSet = new Set(validDevs);
+    const devRes = allDevs
+      .map(d => ({
+        id: d.uuid,
+        uuid: d.uuid,
+        nombre: d.nombre,
+        sala_id: d.sala_uuid,
+        sala_uuid: d.sala_uuid,
+        sala_nombre: d.sala_nombre,
+        count: countsByFacet.dev.get(String(d.uuid)) || 0
+      }))
+      .filter(d => d.count > 0 || activeDevsSet.has(d.uuid))
+      .sort((a, b) => b.count - a.count);
+
+    const activeEstSet = new Set(estadosKeys);
+    const estRes = [
+      { key: 'checkin', label: 'Entrada', count: countsByFacet.est.get('checkin') || 0 },
+      { key: 'checkout', label: 'Salida', count: countsByFacet.est.get('checkout') || 0 },
+      { key: 'undefined', label: 'Puerta / Otros', count: countsByFacet.est.get('undefined') || 0 }
+    ].filter(e => e.count > 0 || activeEstSet.has(e.key));
+
+    const activeVmSet = new Set(vmKeys);
+    const vmRes = [
+      { key: 'face', label: 'Facial', count: countsByFacet.vm.get('face') || 0 },
+      { key: 'cardorface', label: 'Facial / Carnet', count: countsByFacet.vm.get('cardorface') || 0 },
+      { key: 'card', label: 'Tarjeta / Carnet', count: countsByFacet.vm.get('card') || 0 },
+      { key: 'fingerprint', label: 'Huella', count: countsByFacet.vm.get('fingerprint') || 0 },
+      { key: 'password', label: 'Contraseña', count: countsByFacet.vm.get('password') || 0 },
+      { key: 'otros', label: 'Otros / Sin Tipo', count: countsByFacet.vm.get('otros') || 0 }
+    ].filter(v => v.count > 0 || activeVmSet.has(v.key));
+
+    const activeFotoSet = new Set(fotoKeys);
+    const fotoRes = [
+      { key: 'con_foto', label: 'Con Foto Guardada', count: countsByFacet.foto.get('con_foto') || 0 },
+      { key: 'sin_foto', label: 'Sin Foto', count: countsByFacet.foto.get('sin_foto') || 0 }
+    ].filter(f => f.count > 0 || activeFotoSet.has(f.key));
+
+    const activeEmpSet = new Set(empStatusKeys);
+    const empStatusRes = [
+      { key: 'activo', label: 'Activos', count: countsByFacet.emp.get('activo') || 0 },
+      { key: 'desincorporado', label: 'Desincorporados', count: countsByFacet.emp.get('desincorporado') || 0 },
+      { key: 'otros', label: 'Otros / Sin Registro', count: countsByFacet.emp.get('otros') || 0 }
+    ].filter(item => item.count > 0 || activeEmpSet.has(item.key));
+
+    const activeSexoSet = new Set(sexoKeys);
+    const sexoRes = [
+      { key: 'femenino', label: 'Mujer', count: countsByFacet.sexo.get('femenino') || 0 },
+      { key: 'masculino', label: 'Hombre', count: countsByFacet.sexo.get('masculino') || 0 },
+      { key: 'otros', label: 'Otros / Sin Definir', count: countsByFacet.sexo.get('otros') || 0 }
+    ].filter(item => item.count > 0 || activeSexoSet.has(item.key));
+
+    const activeDepSet = new Set(validDeps);
+    const depRes = allDeps
+      .map(dep => ({
+        id: dep.uuid,
+        uuid: dep.uuid,
+        nombre: dep.nombre,
+        sala_nombre: dep.sala_nombre,
+        count: countsByFacet.dep.get(String(dep.uuid)) || 0
+      }))
+      .filter(r => r.count > 0 || activeDepSet.has(r.uuid))
+      .sort((a, b) => b.count - a.count);
+
+    const activeAreaSet = new Set(validAreas);
+    const areaRes = allAreas
+      .map(ar => ({
+        id: ar.uuid,
+        uuid: ar.uuid,
+        nombre: ar.nombre,
+        departamento_nombre: ar.departamento_nombre,
+        sala_nombre: ar.sala_nombre,
+        count: countsByFacet.area.get(String(ar.uuid)) || 0
+      }))
+      .filter(r => r.count > 0 || activeAreaSet.has(r.uuid))
+      .sort((a, b) => b.count - a.count);
+
+    const activeCargoSet = new Set(validCargos);
+    const cargoRes = allCargos
+      .map(c => ({
+        id: c.uuid,
+        uuid: c.uuid,
+        nombre: c.nombre,
+        area_nombre: c.area_nombre,
+        departamento_nombre: c.departamento_nombre,
+        sala_nombre: c.sala_nombre,
+        count: countsByFacet.cargo.get(String(c.uuid)) || 0
+      }))
+      .filter(r => r.count > 0 || activeCargoSet.has(r.uuid))
+      .sort((a, b) => b.count - a.count);
+
+    const resultPayload = {
       salas: salasRes,
       dispositivos: devRes,
       estados: estRes,
@@ -1848,6 +1932,14 @@ export async function getAttlogsFilterOptionsModel(options = {}) {
       cargos: cargoRes,
       sexo: sexoRes
     };
+
+    if (attlogsFilterOptionsCache.size >= ATTLOGS_FILTER_CACHE_MAX) {
+      const oldestKey = attlogsFilterOptionsCache.keys().next().value;
+      attlogsFilterOptionsCache.delete(oldestKey);
+    }
+    attlogsFilterOptionsCache.set(cacheKey, { ts: Date.now(), data: resultPayload });
+
+    return resultPayload;
   }
 
   return {

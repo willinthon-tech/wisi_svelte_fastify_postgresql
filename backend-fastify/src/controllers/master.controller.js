@@ -409,8 +409,10 @@ export async function getLatestAttlogs(request, reply) {
       onlyRealMarcajes
     };
 
-    const attlogs = await getLatestAttlogsModel(limit, offset, salaIds, search, sortBy, sortDir, filterOpts);
-    const total = await getAttlogsCountModel(salaIds, search, filterOpts);
+    const [attlogs, total] = await Promise.all([
+      getLatestAttlogsModel(limit, offset, salaIds, search, sortBy, sortDir, filterOpts),
+      getAttlogsCountModel(salaIds, search, filterOpts)
+    ]);
 
     // Strict uniqueness check on IDs
     const seenIds = new Set();

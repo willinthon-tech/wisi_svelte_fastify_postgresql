@@ -251,34 +251,69 @@
     attlogsPageCache.clear();
   }
 
+  // Control de cancelación (AbortController), secuencia anti-race-condition y debounce para ráfagas de clics en multiselect
+  let attlogsAbortCtrl = null;
+  let filterOptionsAbortCtrl = null;
+  let attlogsReqSeq = 0;
+  let filterOptionsReqSeq = 0;
+  let filterDebounceTimer = null;
+  let wsReloadTimer = null;
+  let hasTriggeredInitialLoad = false;
+
   // Controlled reactive fetch for data when any parameter changes
   let lastFetchKey = "";
-  $: fetchKey = `${currentPage}_${pageSize}_${debouncedSearch}_${sortBy}_${sortDir}_${(assignedSalaIds || []).join(",")}_${selectedSalas.join(",")}_${selectedDispositivos.join(",")}_${selectedVerifyModes.join(",")}_${selectedEstados.join(",")}_${selectedFotos.join(",")}_${selectedEstatusEmpleados.join(",")}_${selectedDepartamentos.join(",")}_${selectedAreas.join(",")}_${selectedCargos.join(",")}_${selectedSexo.join(",")}`;
-  $: if (fetchKey !== lastFetchKey) {
-    lastFetchKey = fetchKey;
-    fetchAttlogs(
-      currentPage,
-      pageSize,
-      debouncedSearch,
-      sortBy,
-      sortDir,
-      assignedSalaIds,
-    );
-  }
-
-  // Fetch filter options ONLY when the active filters or search change (not on every page flip)
-  let lastFilterKey = "";
+  let lastFilterOnlyKey = "";
   $: filterKey = `${(assignedSalaIds || []).join(",")}_${selectedSalas.join(",")}_${selectedDispositivos.join(",")}_${selectedVerifyModes.join(",")}_${selectedEstados.join(",")}_${selectedFotos.join(",")}_${selectedEstatusEmpleados.join(",")}_${selectedDepartamentos.join(",")}_${selectedAreas.join(",")}_${selectedCargos.join(",")}_${selectedSexo.join(",")}_${debouncedSearch}`;
-  $: if (filterKey !== lastFilterKey) {
-    lastFilterKey = filterKey;
-    fetchFilterOptions();
+  $: fetchKey = `${currentPage}_${pageSize}_${sortBy}_${sortDir}_${filterKey}`;
+
+  $: if (fetchKey !== lastFetchKey) {
+    const filtersChanged = filterKey !== lastFilterOnlyKey;
+    lastFetchKey = fetchKey;
+    lastFilterOnlyKey = filterKey;
+
+    if (filterDebounceTimer) {
+      clearTimeout(filterDebounceTimer);
+      filterDebounceTimer = null;
+    }
+
+    const delayMs = !hasTriggeredInitialLoad ? 0 : (filtersChanged ? 180 : 0);
+    hasTriggeredInitialLoad = true;
+
+    const snapPage = currentPage;
+    const snapPageSize = pageSize;
+    const snapSearch = debouncedSearch;
+    const snapSortBy = sortBy;
+    const snapSortDir = sortDir;
+    const snapSalas = assignedSalaIds;
+
+    if (delayMs === 0) {
+      fetchAttlogs(snapPage, snapPageSize, snapSearch, snapSortBy, snapSortDir, snapSalas);
+      if (filtersChanged) {
+        fetchFilterOptions();
+      }
+    } else {
+      filterDebounceTimer = setTimeout(() => {
+        filterDebounceTimer = null;
+        fetchAttlogs(snapPage, snapPageSize, snapSearch, snapSortBy, snapSortDir, snapSalas);
+        fetchFilterOptions();
+      }, delayMs);
+    }
   }
 
   async function fetchFilterOptions() {
+    if (filterOptionsAbortCtrl) {
+      try { filterOptionsAbortCtrl.abort(); } catch (_) {}
+    }
+    const ctrl = new AbortController();
+    filterOptionsAbortCtrl = ctrl;
+    const seq = ++filterOptionsReqSeq;
+
     try {
       const base = backendUrl.endsWith("/api") ? backendUrl : `${backendUrl}/api`;
       const q = new URLSearchParams();
-      q.set("user_sala_ids", assignedSalaIds.join(","));
+      if (assignedSalaIds && assignedSalaIds.length > 0) {
+        q.set("user_sala_ids", assignedSalaIds.join(","));
+      }
       if (selectedSalas.length > 0) q.set("sala_ids", selectedSalas.join(","));
       if (selectedDispositivos.length > 0) q.set("dispositivo_ids", selectedDispositivos.join(","));
       if (selectedEstados.length > 0) q.set("estados", selectedEstados.join(","));
@@ -291,14 +326,19 @@
       if (selectedSexo.length > 0) q.set("sexo", selectedSexo.join(","));
       if (debouncedSearch) q.set("search", debouncedSearch);
 
-      const res = await fetch(`${base}/attlogs/filter-options?${q.toString()}`);
+      const res = await fetch(`${base}/attlogs/filter-options?${q.toString()}`, {
+        signal: ctrl.signal
+      });
+      if (seq !== filterOptionsReqSeq) return;
       if (res.ok) {
         const json = await res.json();
+        if (seq !== filterOptionsReqSeq) return;
         if (json.success && json.data) {
           filterOptions = json.data;
         }
       }
     } catch (e) {
+      if (e?.name === "AbortError") return;
       console.warn("Error fetching filter options from backend:", e);
     }
   }
@@ -316,6 +356,10 @@
     const pageCacheKey = `pg_${page}_${currentFilterCacheKey}`;
     // Si la página ya fue traída antes y NO es recarga forzada, entregarla a 0ms sin ir a la red
     if (!force && attlogsPageCache.has(pageCacheKey)) {
+      if (attlogsAbortCtrl) {
+        try { attlogsAbortCtrl.abort(); } catch (_) {}
+        attlogsAbortCtrl = null;
+      }
       const cached = attlogsPageCache.get(pageCacheKey);
       attlogs = [...cached.data];
       totalCount = cached.total;
@@ -334,6 +378,13 @@
       }
       return;
     }
+
+    if (attlogsAbortCtrl) {
+      try { attlogsAbortCtrl.abort(); } catch (_) {}
+    }
+    const ctrl = new AbortController();
+    attlogsAbortCtrl = ctrl;
+    const seq = ++attlogsReqSeq;
 
     if (!silent) isLoading = true;
     try {
@@ -364,9 +415,13 @@
       if (selectedCargos.length > 0) q.set("cargo_ids", selectedCargos.join(","));
       if (selectedSexo.length > 0) q.set("sexo", selectedSexo.join(","));
 
-      const res = await fetch(`${base}/attlogs/latest?${q.toString()}`);
+      const res = await fetch(`${base}/attlogs/latest?${q.toString()}`, {
+        signal: ctrl.signal
+      });
+      if (seq !== attlogsReqSeq) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
+      if (seq !== attlogsReqSeq) return;
       if (json && json.success && Array.isArray(json.data)) {
         const seen = new Set();
         attlogs = json.data.filter(item => {
@@ -383,9 +438,11 @@
         }
       }
     } catch (e) {
+      if (e?.name === "AbortError" || seq !== attlogsReqSeq) return;
       console.warn("Fallback local IndexedDB para attlogs:", e);
       try {
         const local = await getLocalItems('attlogs', null, 'event_time', 'desc');
+        if (seq !== attlogsReqSeq) return;
         if (Array.isArray(local) && local.length > 0) {
           const validSalas = (assignedSalaIds || []).map(String);
           let filtered = validSalas.length > 0 
@@ -399,6 +456,7 @@
         }
       } catch (err) {}
     } finally {
+      if (seq !== attlogsReqSeq) return;
       isLoading = false;
       isInitialLoad = false;
       if ($photoModalStore.isOpen && $photoModalStore.mode === 'marcajes_table') {
@@ -554,7 +612,7 @@
     }
     pendingModalPageDirection = direction;
     currentPage = targetPage;
-    lastFetchKey = `${targetPage}_${pageSize}_${debouncedSearch}_${sortBy}_${sortDir}_${(assignedSalaIds || []).join(",")}_${selectedSalas.join(",")}_${selectedDispositivos.join(",")}_${selectedVerifyModes.join(",")}_${selectedEstados.join(",")}_${selectedFotos.join(",")}_${selectedEstatusEmpleados.join(",")}_${selectedDepartamentos.join(",")}_${selectedAreas.join(",")}_${selectedCargos.join(",")}_${selectedSexo.join(",")}`;
+    lastFetchKey = `${targetPage}_${pageSize}_${sortBy}_${sortDir}_${filterKey}`;
 
     const pageCacheKey = `pg_${targetPage}_${currentFilterCacheKey}`;
     if (attlogsPageCache.has(pageCacheKey)) {
@@ -914,32 +972,37 @@
       attlogsPageCache.clear();
       totalCount = totalCount + 1;
 
-      // 2. Si estamos en la primera página y sin búsqueda activa, recargar inmediatamente con force=true
+      // 2. Si estamos en la primera página y sin búsqueda activa, recargar con throttle (500ms) para evitar ráfagas WS
       if (currentPage === 1 && !debouncedSearch) {
-        fetchAttlogs(
-          currentPage,
-          pageSize,
-          debouncedSearch,
-          sortBy,
-          sortDir,
-          assignedSalaIds,
-          true, // silent
-          true  // force (omite caché)
-        );
+        if (wsReloadTimer) clearTimeout(wsReloadTimer);
+        wsReloadTimer = setTimeout(() => {
+          wsReloadTimer = null;
+          fetchAttlogs(
+            currentPage,
+            pageSize,
+            debouncedSearch,
+            sortBy,
+            sortDir,
+            assignedSalaIds,
+            true, // silent
+            true  // force (omite caché)
+          );
+        }, 500);
       }
     });
 
   });
 
-  $: preparedCargos = (filterOptions.cargos || []).map(c => ({
-    ...c,
-    subgroup_label: c.departamento_nombre && c.area_nombre
-      ? `${c.departamento_nombre} › ${c.area_nombre}`
-      : (c.area_nombre || c.departamento_nombre || 'Sin Área')
-  }));
-
   onDestroy(() => {
     if (searchTimeout) clearTimeout(searchTimeout);
+    if (filterDebounceTimer) clearTimeout(filterDebounceTimer);
+    if (wsReloadTimer) clearTimeout(wsReloadTimer);
+    if (attlogsAbortCtrl) {
+      try { attlogsAbortCtrl.abort(); } catch (_) {}
+    }
+    if (filterOptionsAbortCtrl) {
+      try { filterOptionsAbortCtrl.abort(); } catch (_) {}
+    }
     if (unsubscribeForceReload) unsubscribeForceReload();
     if (unsubscribeLatestAttlog) unsubscribeLatestAttlog();
     window.removeEventListener("keydown", handleKeyDown);
@@ -963,7 +1026,7 @@
           id="filter-salas"
           label="Salas"
           options={filterOptions.salas}
-          bind:selectedValues={selectedSalas}
+          selectedValues={selectedSalas}
           on:change={(e) => {
             selectedSalas = e.detail;
             currentPage = 1;
@@ -974,7 +1037,7 @@
           id="filter-empleados"
           label="Empleados"
           options={filterOptions.estatusEmpleados}
-          bind:selectedValues={selectedEstatusEmpleados}
+          selectedValues={selectedEstatusEmpleados}
           on:change={(e) => {
             selectedEstatusEmpleados = e.detail;
             currentPage = 1;
@@ -986,7 +1049,7 @@
           label="Departamento"
           options={filterOptions.departamentos}
           groupBy="sala_nombre"
-          bind:selectedValues={selectedDepartamentos}
+          selectedValues={selectedDepartamentos}
           on:change={(e) => {
             selectedDepartamentos = e.detail;
             currentPage = 1;
@@ -999,7 +1062,7 @@
           options={filterOptions.areas}
           groupParentBy="sala_nombre"
           groupBy="departamento_nombre"
-          bind:selectedValues={selectedAreas}
+          selectedValues={selectedAreas}
           on:change={(e) => {
             selectedAreas = e.detail;
             currentPage = 1;
@@ -1012,7 +1075,7 @@
           options={preparedCargos}
           groupParentBy="sala_nombre"
           groupBy="subgroup_label"
-          bind:selectedValues={selectedCargos}
+          selectedValues={selectedCargos}
           on:change={(e) => {
             selectedCargos = e.detail;
             currentPage = 1;
@@ -1023,7 +1086,7 @@
           id="filter-sexo"
           label="Sexo"
           options={filterOptions.sexo}
-          bind:selectedValues={selectedSexo}
+          selectedValues={selectedSexo}
           on:change={(e) => {
             selectedSexo = e.detail;
             currentPage = 1;
@@ -1035,7 +1098,7 @@
           label="Biométricos"
           options={filterOptions.dispositivos}
           groupBy="sala_nombre"
-          bind:selectedValues={selectedDispositivos}
+          selectedValues={selectedDispositivos}
           on:change={(e) => {
             selectedDispositivos = e.detail;
             currentPage = 1;
@@ -1046,7 +1109,7 @@
           id="filter-tipo"
           label="Tipo Marcaje"
           options={filterOptions.verifyModes}
-          bind:selectedValues={selectedVerifyModes}
+          selectedValues={selectedVerifyModes}
           on:change={(e) => {
             selectedVerifyModes = e.detail;
             currentPage = 1;
@@ -1057,7 +1120,7 @@
           id="filter-estado"
           label="Estado"
           options={filterOptions.estados}
-          bind:selectedValues={selectedEstados}
+          selectedValues={selectedEstados}
           on:change={(e) => {
             selectedEstados = e.detail;
             currentPage = 1;
@@ -1068,7 +1131,7 @@
           id="filter-fotos"
           label="Fotos"
           options={filterOptions.fotos}
-          bind:selectedValues={selectedFotos}
+          selectedValues={selectedFotos}
           on:change={(e) => {
             selectedFotos = e.detail;
             currentPage = 1;

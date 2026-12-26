@@ -581,6 +581,15 @@ export async function initDb() {
       console.warn('Advertencia migrando tabla libros_bingo:', eBingo.message);
     }
 
+    // Índices de rendimiento para consultas y filtros de Marcajes (attlogs)
+    try {
+      await sql`CREATE INDEX IF NOT EXISTS idx_attlogs_event_time_desc ON attlogs (event_time DESC, uuid DESC);`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_attlogs_dispositivo_uuid ON attlogs (dispositivo_uuid);`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_attlogs_employee_no ON attlogs (employee_no);`;
+    } catch (eAttIdx) {
+      console.warn('Advertencia creando índices de attlogs:', eAttIdx.message);
+    }
+
     isPgConnected = true;
     lastDbError = null;
     if (reconnectTimer) {
