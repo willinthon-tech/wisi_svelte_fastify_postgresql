@@ -18,6 +18,20 @@ const PGPASSWORD = process.env.PGPASSWORD;
 
 export let sql = null;
 export let isPgConnected = false;
+let lastDbError = null;
+let reconnectTimer = null;
+let isInitializingDb = false;
+
+function scheduleDbReconnect(delayMs = 5000) {
+  if (reconnectTimer || isPgConnected) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!isPgConnected) {
+      console.log(`\x1b[33m[POSTGRESQL]\x1b[0m Reintentando conexión automática a PostgreSQL (${PGHOST}:${PGPORT}/${PGDATABASE})...`);
+      initDb();
+    }
+  }, delayMs);
+}
 
 // Fallback in-memory storage Proxy para retrocompatibilidad con modelos existentes
 export const inMemoryData = new Proxy({}, {
@@ -32,9 +46,16 @@ export const inMemoryData = new Proxy({}, {
 });
 
 export async function initDb() {
+  if (isInitializingDb || isPgConnected) return;
+  isInitializingDb = true;
   try {
     if (!PGHOST || !PGDATABASE || !PGUSER) {
       throw new Error('Variables de conexión a PostgreSQL (PGHOST, PGDATABASE, PGUSER) no están configuradas en .env');
+    }
+
+    if (sql) {
+      try { await sql.end({ timeout: 2 }); } catch (_) {}
+      sql = null;
     }
 
     sql = postgres({
@@ -58,18 +79,22 @@ export async function initDb() {
     await sql`SELECT 1;`;
 
     // Garantizar existencia de tabla de reportes compartibles de máquinas
-    await sql`
-      CREATE TABLE IF NOT EXISTS maquinas_reportes (
-        uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        subtipo VARCHAR(50) DEFAULT 'simple',
-        filtros JSONB NOT NULL DEFAULT '{}'::jsonb,
-        filtros_hash VARCHAR(64) NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `;
-    await sql`CREATE INDEX IF NOT EXISTS idx_maquinas_reportes_hash ON maquinas_reportes (filtros_hash);`;
-    await sql`CREATE INDEX IF NOT EXISTS idx_maquinas_reportes_uuid ON maquinas_reportes (uuid);`;
+    try {
+      await sql`
+        CREATE TABLE IF NOT EXISTS maquinas_reportes (
+          uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          subtipo VARCHAR(50) DEFAULT 'simple',
+          filtros JSONB NOT NULL DEFAULT '{}'::jsonb,
+          filtros_hash VARCHAR(64) NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS idx_maquinas_reportes_hash ON maquinas_reportes (filtros_hash);`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_maquinas_reportes_uuid ON maquinas_reportes (uuid);`;
+    } catch (eMaqRep) {
+      console.warn('Advertencia migrando maquinas_reportes:', eMaqRep.message);
+    }
 
     // Garantizar tablas y columnas de auditoría CECOM IA
     try {
@@ -557,10 +582,19 @@ export async function initDb() {
     }
 
     isPgConnected = true;
+    lastDbError = null;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     console.log(`\x1b[32m[CONECTADO]\x1b[0m Base de Datos: PostgreSQL | Host: ${PGHOST}:${PGPORT} | Base: ${PGDATABASE}`);
   } catch (err) {
     isPgConnected = false;
+    lastDbError = err?.message || 'Error de conexión desconocido';
     console.error(`\x1b[31m[ERROR POSTGRESQL]\x1b[0m Falló la conexión a PostgreSQL (${PGHOST}:${PGPORT}/${PGDATABASE}):`, err.message);
+    scheduleDbReconnect(5000);
+  } finally {
+    isInitializingDb = false;
   }
 }
 
@@ -569,6 +603,7 @@ export function getDbStatus() {
     connected: isPgConnected,
     mode: isPgConnected ? 'PostgreSQL' : 'Desconectado',
     host: `${PGHOST}:${PGPORT}`,
-    database: PGDATABASE
+    database: PGDATABASE,
+    ...(lastDbError && !isPgConnected ? { error: lastDbError } : {})
   };
 }
