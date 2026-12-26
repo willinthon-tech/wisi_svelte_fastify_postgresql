@@ -454,15 +454,17 @@
     }
 
     const sUuid = String(libroSalaUuid || '');
+    const salaValores = sUuid
+      ? allValoresCartones.filter((v) => String(v.sala_uuid || v.sala_id || '') === sUuid)
+      : allValoresCartones;
     const matchFromRoute = routeValorUuid
-      ? allValoresCartones.find((v) => String(v.uuid || v.id) === String(routeValorUuid))
+      ? salaValores.find((v) => String(v.uuid || v.id) === String(routeValorUuid))
       : null;
 
     if (matchFromRoute) {
       formValorUuid = String(matchFromRoute.uuid || matchFromRoute.id);
     } else {
-      const salaDefault = allValoresCartones.find((v) => String(v.sala_uuid || v.sala_id) === sUuid);
-      const fallback = salaDefault || allValoresCartones[0] || null;
+      const fallback = salaValores[0] || null;
       formValorUuid = fallback ? String(fallback.uuid || fallback.id) : '';
       if (formValorUuid) {
         routeValorUuid = formValorUuid;
@@ -473,26 +475,16 @@
     applySequentialInicioForNew(rows, formValorUuid);
   }
 
-  // Agrupar valores por sala, poniendo primero la sala del libro actual
-  $: groupedValores = (() => {
+  // Mostrar estrictamente los valores de cartones de la sala del libro actual
+  $: valoresSala = (() => {
     const currentSalaId = String(libro?.sala_uuid || libro?.sala_id || '');
-    const map = new Map();
-    for (const v of allValoresCartones) {
-      const sId = String(v.sala_uuid || v.sala_id || 'sin-sala');
-      const sName = v.sala_nombre || 'Sin Sala';
-      if (!map.has(sId)) {
-        map.set(sId, { salaId: sId, salaNombre: sName, isCurrentSala: sId === currentSalaId, items: [] });
-      }
-      map.get(sId).items.push(v);
-    }
-    return Array.from(map.values()).sort((a, b) => {
-      if (a.isCurrentSala && !b.isCurrentSala) return -1;
-      if (!a.isCurrentSala && b.isCurrentSala) return 1;
-      return a.salaNombre.localeCompare(b.salaNombre);
-    });
+    if (!currentSalaId) return allValoresCartones;
+    return allValoresCartones.filter((v) => String(v.sala_uuid || v.sala_id || '') === currentSalaId);
   })();
 
-  $: selectedValorObj = allValoresCartones.find((v) => String(v.uuid || v.id) === String(formValorUuid)) || null;
+  $: selectedValorObj = valoresSala.find((v) => String(v.uuid || v.id) === String(formValorUuid))
+    || allValoresCartones.find((v) => String(v.uuid || v.id) === String(formValorUuid))
+    || null;
 
   function getRowValorColor(row) {
     if (!row?.valor_carton_uuid) return '';
@@ -1398,13 +1390,13 @@
             <div class="form-section-box">
               <label class="field-label" for="syb-valor">VALOR CARTÓN</label>
 
-              {#if allValoresCartones.length > 0}
+              {#if valoresSala.length > 0}
                 {#if isValorLocked}
                   <div
                     class="valor-locked-display"
                     role="button"
                     tabindex="0"
-                    title="Clic para cambiar valor de cartón (o elegir de otra sala)"
+                    title="Clic para cambiar valor de cartón"
                     on:click={unlockValorOnClick}
                     on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && unlockValorOnClick()}
                   >
@@ -1415,9 +1407,6 @@
                           style="background-color: {selectedValorObj.color || '#3b82f6'};"
                         ></span>
                         {formatValorOptionLabel(selectedValorObj)}
-                        {#if selectedValorObj.sala_nombre && String(selectedValorObj.sala_uuid) !== String(libro?.sala_uuid)}
-                          <span class="valor-other-sala-tag">{selectedValorObj.sala_nombre}</span>
-                        {/if}
                       {:else}
                         Seleccionar valor...
                       {/if}
@@ -1434,18 +1423,14 @@
                     on:blur={() => (isValorLocked = true)}
                     on:keydown={(e) => e.key === 'Escape' && (isValorLocked = true)}
                   >
-                    {#each groupedValores as grp (grp.salaId)}
-                      <optgroup label={grp.isCurrentSala ? `${grp.salaNombre} (Sala actual)` : grp.salaNombre}>
-                        {#each grp.items as v (v.uuid || v.id)}
-                          <option value={String(v.uuid || v.id)}>{formatValorOptionLabel(v)}</option>
-                        {/each}
-                      </optgroup>
+                    {#each valoresSala as v (v.uuid || v.id)}
+                      <option value={String(v.uuid || v.id)}>{formatValorOptionLabel(v)}</option>
                     {/each}
                   </select>
                 {/if}
               {:else}
                 <div class="no-rangos-hint">
-                  No hay valores de cartones configurados. Créalos en <b>Bingo → Configuracion → Valores</b>.
+                  No hay valores de cartones configurados para esta sala. Créalos en <b>Bingo → Configuracion → Valores</b>.
                 </div>
               {/if}
             </div>
