@@ -459,8 +459,20 @@
   }
 
 
-  export let uniqueByField = null; // Scopes name uniqueness by field (e.g., 'sala_id')
+  export let uniqueByField = null; // Scopes name uniqueness by field (e.g., 'sala_uuid' / 'sala_id')
   export let uniqueCodeByField = null; // Scopes code uniqueness by field (e.g., 'sala_id')
+  export let resolveScopeValue = null; // Optional (draft, currentItem) => scopeVal resolver (e.g., area_uuid -> sala_uuid)
+
+  function getItemScopeVal(item, scopeField) {
+    if (!item || !scopeField) return null;
+    if (item[scopeField] !== undefined && item[scopeField] !== null && item[scopeField] !== '') {
+      return item[scopeField];
+    }
+    if (scopeField === 'sala_uuid' || scopeField === 'sala_id') {
+      return item.sala_uuid ?? item.sala_id ?? null;
+    }
+    return null;
+  }
 
   // Reactive validation for creation modal duplicate name check
   $: duplicateNameError = (function() {
@@ -471,20 +483,23 @@
     const nameList = (existingItems && existingItems.length > 0 ? existingItems : items) || [];
     const scopeField = uniqueByField || (entityType === 'mesa' ? 'sala_id' : null);
 
+    const draftScopeVal = typeof resolveScopeValue === 'function'
+      ? resolveScopeValue(createDraft, null)
+      : (scopeField ? getItemScopeVal(createDraft, scopeField) : null);
+
     const isDup = nameList.some(item => {
       const matchName = (item.nombre || '').trim().toLowerCase() === clean;
       if (!matchName) return false;
-      if (scopeField) {
-        const draftScopeVal = createDraft[scopeField];
+      if (scopeField || typeof resolveScopeValue === 'function') {
         if (draftScopeVal !== undefined && draftScopeVal !== null && draftScopeVal !== '') {
-          const itemVal = item[scopeField] !== undefined && item[scopeField] !== null ? item[scopeField] : item.sala_id;
-          return String(itemVal) === String(draftScopeVal);
+          const itemVal = scopeField ? getItemScopeVal(item, scopeField) : (item.sala_uuid ?? item.sala_id ?? null);
+          return itemVal !== null && itemVal !== undefined && String(itemVal) === String(draftScopeVal);
         }
         return false;
       }
       return true;
     });
-    return isDup ? 'Este nombre ya se encuentra registrado y en uso.' : '';
+    return isDup ? ((scopeField === 'sala_uuid' || scopeField === 'sala_id') ? 'Este nombre ya se encuentra registrado en esta sala.' : 'Este nombre ya se encuentra registrado y en uso.') : '';
   })();
 
   // Reactive validation for reserved codes in create modal
@@ -577,23 +592,28 @@
     if (!clean || clean === 'n/a') return '';
     const nameList = (existingItems && existingItems.length > 0 ? existingItems : items) || [];
     const scopeField = uniqueByField || (entityType === 'mesa' ? 'sala_id' : null);
-    const currentItem = nameList.find(x => String(x.uuid || x.id) === String(editingInlineId));
-    const targetScopeVal = scopeField ? (inlineDraft[scopeField] !== undefined ? inlineDraft[scopeField] : currentItem?.[scopeField]) : null;
+    const currentItem = nameList.find(x => String(x.uuid || x.id) === String(editingInlineId))
+      || (items || []).find(x => String(x.uuid || x.id) === String(editingInlineId));
+    const targetScopeVal = typeof resolveScopeValue === 'function'
+      ? resolveScopeValue(inlineDraft, currentItem)
+      : (scopeField
+          ? (getItemScopeVal(inlineDraft, scopeField) ?? getItemScopeVal(currentItem, scopeField))
+          : null);
 
     const isDup = nameList.some(item => {
       if (String(item.uuid || item.id) === String(editingInlineId)) return false;
       const matchName = (item.nombre || '').trim().toLowerCase() === clean;
       if (!matchName) return false;
-      if (scopeField) {
+      if (scopeField || typeof resolveScopeValue === 'function') {
         if (targetScopeVal !== undefined && targetScopeVal !== null && targetScopeVal !== '') {
-          const itemVal = item[scopeField] !== undefined && item[scopeField] !== null ? item[scopeField] : (item.sala_uuid || item.sala_id);
-          return String(itemVal) === String(targetScopeVal);
+          const itemVal = scopeField ? getItemScopeVal(item, scopeField) : (item.sala_uuid ?? item.sala_id ?? null);
+          return itemVal !== null && itemVal !== undefined && String(itemVal) === String(targetScopeVal);
         }
         return false;
       }
       return true;
     });
-    return isDup ? 'Este nombre ya se encuentra registrado y en uso.' : '';
+    return isDup ? ((scopeField === 'sala_uuid' || scopeField === 'sala_id') ? 'Este nombre ya se encuentra registrado en esta sala.' : 'Este nombre ya se encuentra registrado y en uso.') : '';
   })();
 
   // Subscribe to top-right "Nuevo Registro" button trigger (only opens on explicit click, NOT on view mount)

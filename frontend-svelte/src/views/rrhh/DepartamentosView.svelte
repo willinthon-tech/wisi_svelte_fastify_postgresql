@@ -283,6 +283,7 @@
   bind:searchQuery
   searchPlaceholder="Buscar departamentos por nombre, sala o ID..."
   entityType="departamento"
+  uniqueByField="sala_uuid"
   on:fetchServerData={(e) => loadServerData(e.detail)}
   on:create={handleCreate}
   on:saveInline={handleSaveInline}

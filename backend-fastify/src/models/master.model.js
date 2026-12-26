@@ -2710,7 +2710,7 @@ export async function createDepartamentoModel(data) {
       LIMIT 1
     `;
     if (existing.length > 0) {
-      throw new Error(`Ya existe un departamento registrado con el nombre "${toTitleCase(cleanName)}"`);
+      throw new Error(`Ya existe un departamento registrado con el nombre "${toTitleCase(cleanName)}" en esta sala`);
     }
 
     const rows = await sql`
@@ -2730,14 +2730,29 @@ export async function updateDepartamentoModel(id, data) {
   const rawSala = data.sala_uuid || data.sala_id;
 
   if (isPgConnected && sql) {
-    const existing = await sql`
-      SELECT uuid FROM departamentos 
-      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
-        AND uuid != ${id}::uuid
-      LIMIT 1
-    `;
+    let targetSalaUuid = (rawSala && isUuid(rawSala)) ? rawSala : null;
+    if (!targetSalaUuid) {
+      const curr = await sql`SELECT sala_uuid FROM departamentos WHERE uuid = ${id}::uuid LIMIT 1`;
+      targetSalaUuid = curr[0]?.sala_uuid || null;
+    }
+
+    const existing = targetSalaUuid
+      ? await sql`
+          SELECT uuid FROM departamentos 
+          WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
+            AND sala_uuid = ${targetSalaUuid}::uuid
+            AND uuid != ${id}::uuid
+          LIMIT 1
+        `
+      : await sql`
+          SELECT uuid FROM departamentos 
+          WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
+            AND sala_uuid IS NULL
+            AND uuid != ${id}::uuid
+          LIMIT 1
+        `;
     if (existing.length > 0) {
-      throw new Error(`Ya existe otro departamento registrado con el nombre "${toTitleCase(cleanName)}"`);
+      throw new Error(`Ya existe otro departamento registrado con el nombre "${toTitleCase(cleanName)}" en esta sala`);
     }
 
     const rows = await sql`
@@ -2961,14 +2976,26 @@ export async function createAreaModel(data) {
   if (!rawDep || !isUuid(rawDep)) throw new Error('Debe seleccionar un departamento válido para el área');
 
   if (isPgConnected && sql) {
-    const existing = await sql`
-      SELECT uuid FROM areas 
-      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName})
-        AND departamento_uuid = ${rawDep}::uuid
-      LIMIT 1
-    `;
+    const depRows = await sql`SELECT sala_uuid FROM departamentos WHERE uuid = ${rawDep}::uuid LIMIT 1`;
+    const targetSalaUuid = depRows[0]?.sala_uuid || null;
+
+    const existing = targetSalaUuid
+      ? await sql`
+          SELECT a.uuid
+          FROM areas a
+          JOIN departamentos d ON a.departamento_uuid = d.uuid
+          WHERE LOWER(TRIM(a.nombre)) = LOWER(${cleanName})
+            AND d.sala_uuid = ${targetSalaUuid}::uuid
+          LIMIT 1
+        `
+      : await sql`
+          SELECT uuid FROM areas 
+          WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName})
+            AND departamento_uuid = ${rawDep}::uuid
+          LIMIT 1
+        `;
     if (existing.length > 0) {
-      throw new Error(`Ya existe un área registrada con el nombre "${toTitleCase(cleanName)}"`);
+      throw new Error(`Ya existe un área registrada con el nombre "${toTitleCase(cleanName)}" en esta sala`);
     }
 
     const rows = await sql`
@@ -2990,14 +3017,37 @@ export async function updateAreaModel(id, data) {
   const isDepU = rawDep && isUuid(rawDep);
 
   if (isPgConnected && sql) {
-    const existing = await sql`
-      SELECT uuid FROM areas 
-      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
-        AND uuid != ${id}::uuid
-      LIMIT 1
-    `;
+    let targetDepUuid = isDepU ? rawDep : null;
+    if (!targetDepUuid) {
+      const curr = await sql`SELECT departamento_uuid FROM areas WHERE uuid = ${id}::uuid LIMIT 1`;
+      targetDepUuid = curr[0]?.departamento_uuid || null;
+    }
+
+    let targetSalaUuid = null;
+    if (targetDepUuid) {
+      const depRows = await sql`SELECT sala_uuid FROM departamentos WHERE uuid = ${targetDepUuid}::uuid LIMIT 1`;
+      targetSalaUuid = depRows[0]?.sala_uuid || null;
+    }
+
+    const existing = targetSalaUuid
+      ? await sql`
+          SELECT a.uuid
+          FROM areas a
+          JOIN departamentos d ON a.departamento_uuid = d.uuid
+          WHERE LOWER(TRIM(a.nombre)) = LOWER(${cleanName})
+            AND d.sala_uuid = ${targetSalaUuid}::uuid
+            AND a.uuid != ${id}::uuid
+          LIMIT 1
+        `
+      : await sql`
+          SELECT uuid FROM areas 
+          WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
+            AND departamento_uuid IS NOT DISTINCT FROM ${targetDepUuid ? sql`${targetDepUuid}::uuid` : sql`NULL`}
+            AND uuid != ${id}::uuid
+          LIMIT 1
+        `;
     if (existing.length > 0) {
-      throw new Error(`Ya existe otra área registrada con el nombre "${toTitleCase(cleanName)}"`);
+      throw new Error(`Ya existe otra área registrada con el nombre "${toTitleCase(cleanName)}" en esta sala`);
     }
 
     const rows = await sql`
@@ -3271,14 +3321,33 @@ export async function createCargoModel(data) {
   if (!rawArea || !isUuid(rawArea)) throw new Error('Debe seleccionar un área válida para el cargo');
 
   if (isPgConnected && sql) {
-    const existing = await sql`
-      SELECT uuid FROM cargos 
-      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName})
-        AND area_uuid = ${rawArea}::uuid
+    const areaRows = await sql`
+      SELECT d.sala_uuid
+      FROM areas a
+      JOIN departamentos d ON a.departamento_uuid = d.uuid
+      WHERE a.uuid = ${rawArea}::uuid
       LIMIT 1
     `;
+    const targetSalaUuid = areaRows[0]?.sala_uuid || null;
+
+    const existing = targetSalaUuid
+      ? await sql`
+          SELECT c.uuid
+          FROM cargos c
+          JOIN areas a ON c.area_uuid = a.uuid
+          JOIN departamentos d ON a.departamento_uuid = d.uuid
+          WHERE LOWER(TRIM(c.nombre)) = LOWER(${cleanName})
+            AND d.sala_uuid = ${targetSalaUuid}::uuid
+          LIMIT 1
+        `
+      : await sql`
+          SELECT uuid FROM cargos 
+          WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName})
+            AND area_uuid = ${rawArea}::uuid
+          LIMIT 1
+        `;
     if (existing.length > 0) {
-      throw new Error(`Ya existe un cargo registrado con el nombre "${toTitleCase(cleanName)}"`);
+      throw new Error(`Ya existe un cargo registrado con el nombre "${toTitleCase(cleanName)}" en esta sala`);
     }
 
     const rows = await sql`
@@ -3300,14 +3369,44 @@ export async function updateCargoModel(id, data) {
   const isAreaU = rawArea && isUuid(rawArea);
 
   if (isPgConnected && sql) {
-    const existing = await sql`
-      SELECT uuid FROM cargos 
-      WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
-        AND uuid != ${id}::uuid
-      LIMIT 1
-    `;
+    let targetAreaUuid = isAreaU ? rawArea : null;
+    if (!targetAreaUuid) {
+      const curr = await sql`SELECT area_uuid FROM cargos WHERE uuid = ${id}::uuid LIMIT 1`;
+      targetAreaUuid = curr[0]?.area_uuid || null;
+    }
+
+    let targetSalaUuid = null;
+    if (targetAreaUuid) {
+      const areaRows = await sql`
+        SELECT d.sala_uuid
+        FROM areas a
+        JOIN departamentos d ON a.departamento_uuid = d.uuid
+        WHERE a.uuid = ${targetAreaUuid}::uuid
+        LIMIT 1
+      `;
+      targetSalaUuid = areaRows[0]?.sala_uuid || null;
+    }
+
+    const existing = targetSalaUuid
+      ? await sql`
+          SELECT c.uuid
+          FROM cargos c
+          JOIN areas a ON c.area_uuid = a.uuid
+          JOIN departamentos d ON a.departamento_uuid = d.uuid
+          WHERE LOWER(TRIM(c.nombre)) = LOWER(${cleanName})
+            AND d.sala_uuid = ${targetSalaUuid}::uuid
+            AND c.uuid != ${id}::uuid
+          LIMIT 1
+        `
+      : await sql`
+          SELECT uuid FROM cargos 
+          WHERE LOWER(TRIM(nombre)) = LOWER(${cleanName}) 
+            AND area_uuid IS NOT DISTINCT FROM ${targetAreaUuid ? sql`${targetAreaUuid}::uuid` : sql`NULL`}
+            AND uuid != ${id}::uuid
+          LIMIT 1
+        `;
     if (existing.length > 0) {
-      throw new Error(`Ya existe otro cargo registrado con el nombre "${toTitleCase(cleanName)}"`);
+      throw new Error(`Ya existe otro cargo registrado con el nombre "${toTitleCase(cleanName)}" en esta sala`);
     }
 
     const rows = await sql`

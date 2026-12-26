@@ -181,6 +181,15 @@
     return !aSala || assignedSalaIds.includes(String(aSala));
   });
 
+  function resolveCargoSalaUuid(draft, currentItem) {
+    const areaId = draft?.area_uuid || draft?.area_id || currentItem?.area_uuid || currentItem?.area_id;
+    if (areaId) {
+      const area = ($masterAreasStore || []).find(a => String(a.uuid || a.id) === String(areaId));
+      if (area && (area.sala_uuid || area.sala_id)) return area.sala_uuid || area.sala_id;
+    }
+    return draft?.sala_uuid || draft?.sala_id || currentItem?.sala_uuid || currentItem?.sala_id || null;
+  }
+
   $: columns = [
     { key: 'uuid', label: 'ID', type: 'id', sortable: true, editable: false },
     { key: 'nombre', label: 'Nombre del Cargo', bold: true, sortable: true, editable: true },
@@ -307,6 +316,8 @@
   bind:searchQuery
   searchPlaceholder="Buscar cargos por nombre, área o ID..."
   entityType="cargo"
+  uniqueByField="sala_uuid"
+  resolveScopeValue={resolveCargoSalaUuid}
   on:fetchServerData={(e) => loadServerData(e.detail)}
   on:create={handleCreate}
   on:saveInline={handleSaveInline}

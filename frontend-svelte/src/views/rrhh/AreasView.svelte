@@ -170,6 +170,15 @@
     return !dSala || assignedSalaIds.includes(String(dSala));
   });
 
+  function resolveAreaSalaUuid(draft, currentItem) {
+    const depId = draft?.departamento_uuid || draft?.departamento_id || currentItem?.departamento_uuid || currentItem?.departamento_id;
+    if (depId) {
+      const dep = ($masterDepartamentosStore || []).find(d => String(d.uuid || d.id) === String(depId));
+      if (dep && (dep.sala_uuid || dep.sala_id)) return dep.sala_uuid || dep.sala_id;
+    }
+    return draft?.sala_uuid || draft?.sala_id || currentItem?.sala_uuid || currentItem?.sala_id || null;
+  }
+
   $: columns = [
     { key: 'uuid', label: 'ID', type: 'id', sortable: true, editable: false },
     { key: 'nombre', label: 'Nombre del Área', bold: true, sortable: true, editable: true },
@@ -294,6 +303,8 @@
   bind:searchQuery
   searchPlaceholder="Buscar áreas por nombre, departamento o ID..."
   entityType="área"
+  uniqueByField="sala_uuid"
+  resolveScopeValue={resolveAreaSalaUuid}
   on:fetchServerData={(e) => loadServerData(e.detail)}
   on:create={handleCreate}
   on:saveInline={handleSaveInline}
