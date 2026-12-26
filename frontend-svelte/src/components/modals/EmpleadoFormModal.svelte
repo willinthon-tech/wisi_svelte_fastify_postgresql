@@ -294,7 +294,7 @@
         });
 
         if (localMatch) {
-          cedulaError = `Este empleado cédula ${fullCedula} ya está agregado, se llama ${localMatch.nombre} y está en la sala ${localMatch.sala_nombre || 'General'} (Empleado ${localMatch.activo !== false ? 'Activo' : 'Desincorporado'})`;
+          cedulaError = `Este empleado cédula ${fullCedula} ya está agregado, se llama ${localMatch.nombre} y está en la sala ${localMatch.sala_nombre || 'Sin sala asignada'} (Empleado ${localMatch.activo !== false ? 'Activo' : 'Desincorporado'})`;
           checkingCedula = false;
           return;
         }
@@ -311,7 +311,7 @@
           const json = await res.json();
           if (json.exists && json.empleado) {
             const emp = json.empleado;
-            cedulaError = `Este empleado cédula ${fullCedula} ya está agregado, se llama ${emp.nombre} y está en la sala ${emp.sala_nombre} (Empleado ${emp.activo ? 'Activo' : 'Desincorporado'})`;
+            cedulaError = `Este empleado cédula ${fullCedula} ya está agregado, se llama ${emp.nombre} y está en la sala ${emp.sala_nombre || 'Sin sala asignada'} (Empleado ${emp.activo !== false ? 'Activo' : 'Desincorporado'})`;
           } else {
             cedulaError = null;
           }

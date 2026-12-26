@@ -3433,16 +3433,25 @@ export function buildEmpleadoConditions(options = {}) {
   const conds = [];
 
   // 1. Restricción por salas asignadas al usuario logueado
+  // Incluir también empleados huérfanos sin sala asignada (d.sala_uuid IS NULL) para que nunca queden invisibles en limbo
   const validUserSalas = toUuidArray(options.userSalaIds);
   if (validUserSalas.length > 0) {
-    conds.push(sql`d.sala_uuid = ANY(${validUserSalas}::uuid[])`);
+    conds.push(sql`(d.sala_uuid = ANY(${validUserSalas}::uuid[]) OR d.sala_uuid IS NULL)`);
   }
 
-  // 2. Salas seleccionadas
+  // 2. Salas seleccionadas (soporta '__SIN_SALA__' para filtrar empleados sin sala asignada)
   if (!options.skipSalas) {
-    const validSalas = toUuidArray(options.salaIds);
-    if (validSalas.length > 0) {
+    const rawSalas = Array.isArray(options.salaIds)
+      ? options.salaIds.map(s => String(s).trim()).filter(Boolean)
+      : (options.salaIds ? String(options.salaIds).split(',').map(s => s.trim()).filter(Boolean) : []);
+    const includeSinSala = rawSalas.includes('__SIN_SALA__');
+    const validSalas = toUuidArray(rawSalas);
+    if (validSalas.length > 0 && includeSinSala) {
+      conds.push(sql`(d.sala_uuid = ANY(${validSalas}::uuid[]) OR d.sala_uuid IS NULL)`);
+    } else if (validSalas.length > 0) {
       conds.push(sql`d.sala_uuid = ANY(${validSalas}::uuid[])`);
+    } else if (includeSinSala) {
+      conds.push(sql`d.sala_uuid IS NULL`);
     }
   }
 
@@ -3536,24 +3545,43 @@ export async function getEmpleadosFilterOptionsModel(options = {}) {
       const countsRes = await sql`
         SELECT s.uuid, COUNT(e.uuid)::int AS count
         FROM empleados e
-        JOIN cargos c ON e.cargo_uuid = c.uuid
-        JOIN areas a ON c.area_uuid = a.uuid
-        JOIN departamentos d ON a.departamento_uuid = d.uuid
-        JOIN salas s ON d.sala_uuid = s.uuid
+        LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
+        LEFT JOIN areas a ON c.area_uuid = a.uuid
+        LEFT JOIN departamentos d ON a.departamento_uuid = d.uuid
+        LEFT JOIN salas s ON d.sala_uuid = s.uuid
         ${where}
         GROUP BY s.uuid
       `;
-      const countMap = new Map(countsRes.map(r => [r.uuid, r.count]));
-      const activeSalas = new Set(toUuidArray(options.salaIds));
-      return allSalas
+      const countMap = new Map();
+      let sinSalaCount = 0;
+      for (const r of countsRes) {
+        if (r.uuid) {
+          countMap.set(r.uuid, r.count);
+        } else {
+          sinSalaCount += r.count || 0;
+        }
+      }
+      const rawActiveSalas = Array.isArray(options.salaIds)
+        ? options.salaIds.map(s => String(s).trim())
+        : (options.salaIds ? String(options.salaIds).split(',').map(s => s.trim()) : []);
+      const activeSalas = new Set(rawActiveSalas);
+      const resultSalas = allSalas
         .map(s => ({
           id: s.uuid,
           uuid: s.uuid,
           nombre: s.nombre,
           count: countMap.get(s.uuid) || 0
         }))
-        .filter(s => s.count > 0 || activeSalas.has(s.uuid))
-        .sort((a, b) => b.count - a.count);
+        .filter(s => s.count > 0 || activeSalas.has(s.uuid));
+      if (sinSalaCount > 0 || activeSalas.has('__SIN_SALA__')) {
+        resultSalas.push({
+          id: '__SIN_SALA__',
+          uuid: '__SIN_SALA__',
+          nombre: 'Sin sala asignada',
+          count: sinSalaCount
+        });
+      }
+      return resultSalas.sort((a, b) => b.count - a.count);
     })(),
 
     // 2. Departamentos (Grouped by Sala)
@@ -3668,10 +3696,10 @@ export async function getEmpleadosFilterOptionsModel(options = {}) {
           SUM(CASE WHEN LOWER(e.sexo) IN ('masculino', 'm', 'hombre') THEN 1 ELSE 0 END)::int AS hombre_count,
           SUM(CASE WHEN e.sexo IS NULL OR LOWER(e.sexo) NOT IN ('femenino', 'f', 'mujer', 'masculino', 'm', 'hombre') THEN 1 ELSE 0 END)::int AS otros_count
         FROM empleados e
-        JOIN cargos c ON e.cargo_uuid = c.uuid
-        JOIN areas a ON c.area_uuid = a.uuid
-        JOIN departamentos d ON a.departamento_uuid = d.uuid
-        JOIN salas s ON d.sala_uuid = s.uuid
+        LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
+        LEFT JOIN areas a ON c.area_uuid = a.uuid
+        LEFT JOIN departamentos d ON a.departamento_uuid = d.uuid
+        LEFT JOIN salas s ON d.sala_uuid = s.uuid
         ${where}
       `;
       const row = res[0] || {};
@@ -3707,7 +3735,9 @@ export async function getEmpleadosModel(params = {}) {
   const sortDir = (params.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
   const userSalaIds = toUuidArray(params.user_sala_ids);
-  const salaIds = toUuidArray(params.sala_ids);
+  const salaIds = params.sala_ids
+    ? (Array.isArray(params.sala_ids) ? params.sala_ids : String(params.sala_ids).split(',')).map(s => String(s).trim()).filter(Boolean)
+    : [];
   const departamentoIds = toUuidArray(params.departamento_ids);
   const areaIds = toUuidArray(params.area_ids);
   const cargoIds = toUuidArray(params.cargo_ids);
@@ -3768,7 +3798,7 @@ export async function getEmpleadosModel(params = {}) {
              to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
              to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
              to_char(e.fecha_egreso, 'YYYY-MM-DD') AS fecha_egreso,
-             c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, s.nombre AS sala_nombre
+             c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, COALESCE(s.nombre, 'Sin sala asignada') AS sala_nombre
       FROM empleados e
       LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
       LEFT JOIN areas a ON c.area_uuid = a.uuid
@@ -3785,7 +3815,7 @@ export async function getEmpleadosModel(params = {}) {
              to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
              to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
              to_char(e.fecha_egreso, 'YYYY-MM-DD') AS fecha_egreso,
-             c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, s.nombre AS sala_nombre
+             c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, COALESCE(s.nombre, 'Sin sala asignada') AS sala_nombre
       FROM empleados e
       LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
       LEFT JOIN areas a ON c.area_uuid = a.uuid

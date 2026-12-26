@@ -254,13 +254,14 @@
       if (assignedSalaIds && assignedSalaIds.length > 0) {
         source = source.filter(x => {
           const s = x.sala_uuid || x.sala_id || (x.cargo_uuid ? cargosMap.get(String(x.cargo_uuid)) : null);
-          return s && assignedSalaIds.includes(String(s));
+          return !s || assignedSalaIds.includes(String(s));
         });
       }
       if (selectedSalas && selectedSalas.length > 0) {
+        const includeSinSala = selectedSalas.includes('__SIN_SALA__');
         source = source.filter(x => {
           const s = x.sala_uuid || x.sala_id || (x.cargo_uuid ? cargosMap.get(String(x.cargo_uuid)) : null);
-          return s && selectedSalas.includes(String(s));
+          return (includeSinSala && !s) || (s && selectedSalas.includes(String(s)));
         });
       }
       if (selectedCargos && selectedCargos.length > 0) {
