@@ -568,6 +568,7 @@ export async function initDb() {
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           sala_uuid UUID NOT NULL UNIQUE REFERENCES salas(uuid) ON DELETE CASCADE,
           tipo_bingo VARCHAR(30) NOT NULL DEFAULT 'acumulados',
+          cantidades_tipo_bingo JSONB NOT NULL DEFAULT '{"cantidad":3,"global":"Total Acumulado","items":[{"posicion":1,"nombre":"Acumulado 1"},{"posicion":2,"nombre":"Acumulado 2"},{"posicion":3,"nombre":"Acumulado 3"}]}'::jsonb,
           cartones_por_serie INTEGER NOT NULL DEFAULT 6 CHECK (cartones_por_serie >= 1),
           decimales_visuales INTEGER NOT NULL DEFAULT 2 CHECK (decimales_visuales >= 0 AND decimales_visuales <= 6),
           permitir_precio_cero BOOLEAN NOT NULL DEFAULT true,
@@ -579,6 +580,7 @@ export async function initDb() {
         );
       `;
       await sql`ALTER TABLE configuracion_bingo ADD COLUMN IF NOT EXISTS tipo_bingo VARCHAR(30) NOT NULL DEFAULT 'acumulados';`;
+      await sql`ALTER TABLE configuracion_bingo ADD COLUMN IF NOT EXISTS cantidades_tipo_bingo JSONB NOT NULL DEFAULT '{"cantidad":3,"global":"Total Acumulado","items":[{"posicion":1,"nombre":"Acumulado 1"},{"posicion":2,"nombre":"Acumulado 2"},{"posicion":3,"nombre":"Acumulado 3"}]}'::jsonb;`;
       await sql`CREATE INDEX IF NOT EXISTS configuracion_bingo_sala_uuid_idx ON configuracion_bingo (sala_uuid);`;
 
       await sql`

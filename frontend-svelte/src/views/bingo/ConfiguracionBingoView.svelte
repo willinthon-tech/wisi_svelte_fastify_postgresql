@@ -42,8 +42,9 @@
   }
 
   function handleDocKeydown(event) {
-    if (event.key === "Escape" && isSalaDropdownOpen) {
-      isSalaDropdownOpen = false;
+    if (event.key === "Escape") {
+      if (isCantidadesModalOpen) isCantidadesModalOpen = false;
+      if (isSalaDropdownOpen) isSalaDropdownOpen = false;
     }
   }
 
@@ -142,9 +143,62 @@
   let editingRangoUuid = null;
   let deletingRangoUuid = null;
 
+  function getDefaultCantidadesTipoBingo(tipo = "acumulados", cantidad = 3) {
+    const isReservas = String(tipo || "").toLowerCase() === "reservas";
+    const count = Math.min(50, Math.max(1, Math.trunc(Number(cantidad) || 3)));
+    const reservaDefaults = ["Gran Reserva", "Prima", "Diario"];
+    const items = [];
+    for (let i = 1; i <= count; i++) {
+      items.push({
+        posicion: i,
+        nombre: isReservas ? (reservaDefaults[i - 1] || `Reserva ${i}`) : `Acumulado ${i}`
+      });
+    }
+    return {
+      cantidad: count,
+      global: isReservas ? "Total Reservas" : "Total Acumulado",
+      items
+    };
+  }
+
+  function normalizeCantidadesTipoBingo(rawVal, tipo = "acumulados") {
+    let parsed = rawVal;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return getDefaultCantidadesTipoBingo(tipo, 3);
+    }
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    const rawCount = parsed.cantidad !== undefined && parsed.cantidad !== null
+      ? Math.trunc(Number(parsed.cantidad))
+      : (rawItems.length > 0 ? rawItems.length : 3);
+    const count = Math.min(50, Math.max(1, Number.isNaN(rawCount) ? 3 : rawCount));
+    const defaults = getDefaultCantidadesTipoBingo(tipo, count);
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      const src = rawItems[i];
+      const srcName = typeof src === "string" ? src.trim() : String(src?.nombre ?? "").trim();
+      items.push({
+        posicion: i + 1,
+        nombre: srcName || defaults.items[i].nombre
+      });
+    }
+    return {
+      cantidad: count,
+      global: String(parsed.global ?? "").trim() || defaults.global,
+      items
+    };
+  }
+
   // Estado Configuración General de Bingo (por sala)
   let configGeneral = {
     tipo_bingo: "acumulados",
+    cantidades_tipo_bingo: getDefaultCantidadesTipoBingo("acumulados", 3),
     cartones_por_serie: 6,
     decimales_visuales: 2,
     permitir_precio_cero: true
@@ -152,9 +206,109 @@
   let loadingConfig = false;
   let savingConfig = false;
   let formTipoBingo = "acumulados";
+  let formCantidadTipoBingo = "3";
+  let formCantidadesTipoBingo = getDefaultCantidadesTipoBingo("acumulados", 3);
   let formCartonesPorSerie = "6";
   let formDecimalesVisuales = "2";
   let formPermitirPrecioCero = true;
+
+  // Modal de definición de nombres (Global + posiciones 1..N)
+  let isCantidadesModalOpen = false;
+  let modalCantidadInput = "3";
+  let modalGlobalNombre = "Total Acumulado";
+  let modalItemsDraft = [];
+
+  function syncCantidadesCount(newCount, tipo = formTipoBingo, baseObj = formCantidadesTipoBingo) {
+    const count = Math.min(50, Math.max(1, Math.trunc(Number(newCount) || 1)));
+    const defaults = getDefaultCantidadesTipoBingo(tipo, count);
+    const prevItems = Array.isArray(baseObj?.items) ? baseObj.items : [];
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      const existingName = String(prevItems[i]?.nombre ?? "").trim();
+      items.push({
+        posicion: i + 1,
+        nombre: existingName || defaults.items[i].nombre
+      });
+    }
+    return {
+      cantidad: count,
+      global: String(baseObj?.global ?? "").trim() || defaults.global,
+      items
+    };
+  }
+
+  function handleTipoBingoSelectChange() {
+    const nextTipo = formTipoBingo === "reservas" ? "reservas" : "acumulados";
+    const count = Math.min(50, Math.max(1, Math.trunc(Number(formCantidadTipoBingo) || 3)));
+    // Si coincide con lo ya guardado en BD para este tipo, restaurar; si no, cargar nombres por defecto del nuevo tipo
+    if (configGeneral?.tipo_bingo === nextTipo && configGeneral?.cantidades_tipo_bingo) {
+      const restored = normalizeCantidadesTipoBingo(configGeneral.cantidades_tipo_bingo, nextTipo);
+      formCantidadesTipoBingo = restored;
+      formCantidadTipoBingo = String(restored.cantidad);
+    } else {
+      const nextDefaults = getDefaultCantidadesTipoBingo(nextTipo, count);
+      formCantidadesTipoBingo = nextDefaults;
+      formCantidadTipoBingo = String(nextDefaults.cantidad);
+    }
+  }
+
+  function handleCantidadTipoInput() {
+    const parsed = Math.trunc(Number(formCantidadTipoBingo));
+    if (Number.isNaN(parsed) || parsed < 1) return;
+    const clamped = Math.min(50, Math.max(1, parsed));
+    formCantidadesTipoBingo = syncCantidadesCount(clamped, formTipoBingo, formCantidadesTipoBingo);
+  }
+
+  function openCantidadesModal() {
+    const count = Math.min(50, Math.max(1, Math.trunc(Number(formCantidadTipoBingo) || formCantidadesTipoBingo?.cantidad || 3)));
+    const synced = syncCantidadesCount(count, formTipoBingo, formCantidadesTipoBingo);
+    modalCantidadInput = String(synced.cantidad);
+    modalGlobalNombre = synced.global;
+    modalItemsDraft = synced.items.map((it) => ({ posicion: it.posicion, nombre: it.nombre }));
+    isCantidadesModalOpen = true;
+  }
+
+  function closeCantidadesModal() {
+    isCantidadesModalOpen = false;
+  }
+
+  function handleModalCantidadChange() {
+    const parsed = Math.trunc(Number(modalCantidadInput));
+    if (Number.isNaN(parsed) || parsed < 1) return;
+    const count = Math.min(50, Math.max(1, parsed));
+    const defaults = getDefaultCantidadesTipoBingo(formTipoBingo, count);
+    const nextItems = [];
+    for (let i = 0; i < count; i++) {
+      const cur = modalItemsDraft[i];
+      nextItems.push({
+        posicion: i + 1,
+        nombre: cur !== undefined ? cur.nombre : defaults.items[i].nombre
+      });
+    }
+    modalItemsDraft = nextItems;
+  }
+
+  async function applyCantidadesModal() {
+    const count = Math.min(50, Math.max(1, Math.trunc(Number(modalCantidadInput) || modalItemsDraft.length || 1)));
+    const defaults = getDefaultCantidadesTipoBingo(formTipoBingo, count);
+    const finalGlobal = String(modalGlobalNombre || "").trim() || defaults.global;
+    const finalItems = [];
+    for (let i = 0; i < count; i++) {
+      const val = String(modalItemsDraft[i]?.nombre ?? "").trim();
+      finalItems.push({
+        posicion: i + 1,
+        nombre: val || defaults.items[i].nombre
+      });
+    }
+    formCantidadTipoBingo = String(count);
+    formCantidadesTipoBingo = {
+      cantidad: count,
+      global: finalGlobal,
+      items: finalItems
+    };
+    isCantidadesModalOpen = false;
+    await handleSubmitConfigGeneral();
+  }
 
   // Estado Longitudes de Series (tabla longitudes_series_bingo — código y longitud por sala)
   let series = [];
@@ -226,8 +380,9 @@
   let editingValorUuid = null;
   let deletingValorUuid = null;
 
-  $: tipoBingo = String(configGeneral?.tipo_bingo || "acumulados").toLowerCase() === "reserva" ? "reserva" : "acumulados";
-  $: tipoBingoLabel = tipoBingo === "reserva" ? "Reserva" : "Acumulados";
+  $: tipoBingo = ["reservas", "reserva"].includes(String(configGeneral?.tipo_bingo || "acumulados").toLowerCase()) ? "reservas" : "acumulados";
+  $: tipoBingoLabel = tipoBingo === "reservas" ? "Reservas" : "Acumulados";
+  $: savedCantidadesTipo = normalizeCantidadesTipoBingo(configGeneral?.cantidades_tipo_bingo, tipoBingo);
   $: cartonesPorSerie = Math.max(1, Math.trunc(Number(configGeneral?.cartones_por_serie || 6)));
   $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configGeneral?.decimales_visuales ?? 2))));
   $: permitirPrecioCero = configGeneral?.permitir_precio_cero !== false;
@@ -394,17 +549,28 @@
       const res = await fetch(toBackendUrl(`/api/master/configuracion-bingo?sala_uuid=${encodeURIComponent(salaUuid)}`));
       const json = await res.json();
       const d = (res.ok && json?.success && json?.data) ? json.data : null;
+      const resolvedTipo = ["reservas", "reserva"].includes(String(d?.tipo_bingo || "acumulados").toLowerCase()) ? "reservas" : "acumulados";
+      const resolvedCantidades = normalizeCantidadesTipoBingo(d?.cantidades_tipo_bingo, resolvedTipo);
       configGeneral = {
-        tipo_bingo: String(d?.tipo_bingo || "acumulados").toLowerCase() === "reserva" ? "reserva" : "acumulados",
+        tipo_bingo: resolvedTipo,
+        cantidades_tipo_bingo: resolvedCantidades,
         cartones_por_serie: Math.max(1, Math.trunc(Number(d?.cartones_por_serie ?? 6))),
         decimales_visuales: Math.min(6, Math.max(0, Math.trunc(Number(d?.decimales_visuales ?? 2)))),
         permitir_precio_cero: d?.permitir_precio_cero !== undefined ? Boolean(d.permitir_precio_cero) : true
       };
     } catch (err) {
       console.warn("Error cargando configuracion_bingo:", err);
-      configGeneral = { tipo_bingo: "acumulados", cartones_por_serie: 6, decimales_visuales: 2, permitir_precio_cero: true };
+      configGeneral = {
+        tipo_bingo: "acumulados",
+        cantidades_tipo_bingo: getDefaultCantidadesTipoBingo("acumulados", 3),
+        cartones_por_serie: 6,
+        decimales_visuales: 2,
+        permitir_precio_cero: true
+      };
     } finally {
       formTipoBingo = configGeneral.tipo_bingo;
+      formCantidadesTipoBingo = normalizeCantidadesTipoBingo(configGeneral.cantidades_tipo_bingo, configGeneral.tipo_bingo);
+      formCantidadTipoBingo = String(formCantidadesTipoBingo.cantidad);
       formCartonesPorSerie = String(configGeneral.cartones_por_serie);
       formDecimalesVisuales = String(configGeneral.decimales_visuales);
       formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
@@ -423,6 +589,11 @@
     }
     const cps = Math.trunc(Number(formCartonesPorSerie));
     const dec = Math.trunc(Number(formDecimalesVisuales));
+    const cantNum = Math.trunc(Number(formCantidadTipoBingo));
+    if (Number.isNaN(cantNum) || cantNum < 1 || cantNum > 50) {
+      triggerToast(`La cantidad de ${formTipoBingo === "reservas" ? "reservas" : "acumulados"} debe estar entre 1 y 50`, "warning");
+      return;
+    }
     if (Number.isNaN(cps) || cps < 1 || cps > 1000) {
       triggerToast("La cantidad de cartones por serie debe ser un entero mayor o igual a 1", "warning");
       return;
@@ -431,7 +602,8 @@
       triggerToast("Los decimales visuales deben estar entre 0 y 6", "warning");
       return;
     }
-    const nextTipoBingo = String(formTipoBingo || "acumulados").toLowerCase() === "reserva" ? "reserva" : "acumulados";
+    const nextTipoBingo = ["reservas", "reserva"].includes(String(formTipoBingo || "acumulados").toLowerCase()) ? "reservas" : "acumulados";
+    const syncedCantidades = syncCantidadesCount(cantNum, nextTipoBingo, formCantidadesTipoBingo);
 
     savingConfig = true;
     try {
@@ -441,6 +613,7 @@
         body: JSON.stringify({
           sala_uuid: selectedSalaUuid,
           tipo_bingo: nextTipoBingo,
+          cantidades_tipo_bingo: syncedCantidades,
           cartones_por_serie: cps,
           decimales_visuales: dec,
           permitir_precio_cero: Boolean(formPermitirPrecioCero)
@@ -450,13 +623,18 @@
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || "No se pudo guardar la configuración general");
       }
+      const savedTipo = ["reservas", "reserva"].includes(String(json.data?.tipo_bingo || nextTipoBingo).toLowerCase()) ? "reservas" : "acumulados";
+      const savedCantidades = normalizeCantidadesTipoBingo(json.data?.cantidades_tipo_bingo || syncedCantidades, savedTipo);
       configGeneral = {
-        tipo_bingo: String(json.data?.tipo_bingo || nextTipoBingo).toLowerCase() === "reserva" ? "reserva" : "acumulados",
+        tipo_bingo: savedTipo,
+        cantidades_tipo_bingo: savedCantidades,
         cartones_por_serie: Number(json.data?.cartones_por_serie ?? cps),
         decimales_visuales: Number(json.data?.decimales_visuales ?? dec),
         permitir_precio_cero: json.data?.permitir_precio_cero !== undefined ? Boolean(json.data.permitir_precio_cero) : Boolean(formPermitirPrecioCero)
       };
       formTipoBingo = configGeneral.tipo_bingo;
+      formCantidadesTipoBingo = savedCantidades;
+      formCantidadTipoBingo = String(savedCantidades.cantidad);
       formCartonesPorSerie = String(configGeneral.cartones_por_serie);
       formDecimalesVisuales = String(configGeneral.decimales_visuales);
       formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
@@ -1742,11 +1920,40 @@
                 id="cfg-tipo-bingo"
                 class="field-input field-select"
                 bind:value={formTipoBingo}
+                on:change={handleTipoBingoSelectChange}
                 disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
               >
                 <option value="acumulados">Acumulados</option>
-                <option value="reserva">Reserva</option>
+                <option value="reservas">Reservas</option>
               </select>
+            </div>
+
+            <div class="form-section-box">
+              <label class="field-label" for="cfg-cantidad-tipo-bingo">
+                {formTipoBingo === "reservas" ? "CANTIDAD DE RESERVAS" : "CANTIDAD DE ACUMULADOS"}
+              </label>
+              <div class="cantidad-modal-row">
+                <input
+                  id="cfg-cantidad-tipo-bingo"
+                  type="number"
+                  step="1"
+                  min="1"
+                  max="50"
+                  class="field-input"
+                  placeholder="3"
+                  bind:value={formCantidadTipoBingo}
+                  on:input={handleCantidadTipoInput}
+                  disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+                />
+                <button
+                  type="button"
+                  class="btn-open-cantidades-modal"
+                  on:click={openCantidadesModal}
+                  disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+                >
+                  Definir
+                </button>
+              </div>
             </div>
 
             <div class="form-section-box">
@@ -1836,12 +2043,113 @@
                 </span>
               </div>
             </div>
+
+            <div class="general-cantidades-summary">
+              <div class="general-cantidades-header">
+                <span class="general-cantidades-global-label">
+                  Global: <strong>{savedCantidadesTipo.global}</strong>
+                </span>
+                <span class="general-cantidades-count-pill">
+                  {savedCantidadesTipo.cantidad} {tipoBingo === "reservas" ? (savedCantidadesTipo.cantidad === 1 ? "Reserva" : "Reservas") : (savedCantidadesTipo.cantidad === 1 ? "Acumulado" : "Acumulados")}
+                </span>
+              </div>
+              <div class="general-cantidades-pills">
+                {#each savedCantidadesTipo.items as it (it.posicion)}
+                  <span class="general-cantidad-pill">
+                    <span class="pill-pos">{it.posicion}</span>
+                    <span class="pill-name">{it.nombre}</span>
+                  </span>
+                {/each}
+              </div>
+            </div>
           </div>
         </div>
       </div>
     {/if}
   {/if}
 </div>
+
+{#if isCantidadesModalOpen}
+  <div
+    class="cantidades-modal-backdrop"
+    role="presentation"
+    on:click|self={closeCantidadesModal}
+  >
+    <div
+      class="cantidades-modal-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cantidades-modal-title"
+    >
+      <div class="cantidades-modal-header">
+        <h3 id="cantidades-modal-title" class="cantidades-modal-title">
+          {formTipoBingo === "reservas" ? "Definir Reservas" : "Definir Acumulados"}
+        </h3>
+        <button
+          type="button"
+          class="cantidades-modal-close"
+          aria-label="Cerrar"
+          on:click={closeCantidadesModal}
+        >
+          ✕
+        </button>
+      </div>
+
+      <form class="cantidades-modal-body" on:submit|preventDefault={applyCantidadesModal}>
+        <div class="cantidades-modal-top-grid">
+          <div class="form-section-box">
+            <label class="field-label" for="modal-global-nombre">NOMBRE GLOBAL</label>
+            <input
+              id="modal-global-nombre"
+              type="text"
+              class="field-input"
+              placeholder={formTipoBingo === "reservas" ? "Ej. Total Reservas" : "Ej. Total Acumulado"}
+              bind:value={modalGlobalNombre}
+            />
+          </div>
+
+          <div class="form-section-box">
+            <label class="field-label" for="modal-cantidad-num">CANTIDAD</label>
+            <input
+              id="modal-cantidad-num"
+              type="number"
+              step="1"
+              min="1"
+              max="50"
+              class="field-input"
+              bind:value={modalCantidadInput}
+              on:input={handleModalCantidadChange}
+            />
+          </div>
+        </div>
+
+        <div class="cantidades-modal-list">
+          {#each modalItemsDraft as item, idx (item.posicion)}
+            <div class="cantidades-modal-item-row">
+              <span class="cantidades-item-pos">{idx + 1}</span>
+              <input
+                type="text"
+                class="field-input"
+                aria-label="Nombre posición {idx + 1}"
+                placeholder={formTipoBingo === "reservas" ? `Reserva ${idx + 1}` : `Acumulado ${idx + 1}`}
+                bind:value={modalItemsDraft[idx].nombre}
+              />
+            </div>
+          {/each}
+        </div>
+
+        <div class="cantidades-modal-footer">
+          <button type="button" class="btn-secondary-cancel" on:click={closeCantidadesModal}>
+            Cancelar
+          </button>
+          <button type="submit" class="btn-primary-save" disabled={savingConfig}>
+            {savingConfig ? "Guardando..." : "Guardar"}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}
 
 <style>
   .config-bingo-container {
@@ -2916,4 +3224,215 @@
   .general-kpi-val.accent-purple { color: #7c3aed; }
   .general-kpi-val.accent-green { color: #047857; }
   .general-kpi-val.accent-red { color: #dc2626; }
+
+  .cantidad-modal-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .btn-open-cantidades-modal {
+    flex-shrink: 0;
+    padding: 9px 14px;
+    border-radius: 6px;
+    border: 1px solid #1e293b;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, transform 0.12s ease;
+  }
+
+  .btn-open-cantidades-modal:hover:not(:disabled) {
+    background: #1e293b;
+  }
+
+  .btn-open-cantidades-modal:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .general-cantidades-summary {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .general-cantidades-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .general-cantidades-global-label {
+    font-size: 12.5px;
+    color: #475569;
+  }
+
+  .general-cantidades-global-label strong {
+    color: #0f172a;
+    font-weight: 800;
+  }
+
+  .general-cantidades-count-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #ede9fe;
+    color: #6d28d9;
+    border: 1px solid #ddd6fe;
+  }
+
+  .general-cantidades-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .general-cantidad-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px 4px 5px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .general-cantidad-pill .pill-pos {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 800;
+  }
+
+  /* Modal Definir Acumulados / Reservas */
+  .cantidades-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 950;
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+
+  .cantidades-modal-card {
+    width: 100%;
+    max-width: 480px;
+    max-height: 88vh;
+    background: #ffffff;
+    border-radius: 12px;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .cantidades-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    background: #0f172a;
+    color: #ffffff;
+  }
+
+  .cantidades-modal-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+  }
+
+  .cantidades-modal-close {
+    border: none;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .cantidades-modal-close:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .cantidades-modal-body {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+  }
+
+  .cantidades-modal-top-grid {
+    display: grid;
+    grid-template-columns: 1fr 110px;
+    gap: 10px;
+  }
+
+  .cantidades-modal-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 44vh;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .cantidades-modal-item-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .cantidades-item-pos {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: #e2e8f0;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .cantidades-modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #e2e8f0;
+  }
 </style>

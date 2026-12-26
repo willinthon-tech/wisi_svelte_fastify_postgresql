@@ -10071,6 +10071,64 @@ export async function deleteLongitudSerieBingoModel(id) {
 // --- CONFIGURACIÓN GENERAL BINGO (POR SALA) ---
 // ==========================================
 
+function getDefaultCantidadesTipoBingo(tipo = 'acumulados', cantidad = 3) {
+  const isReservas = String(tipo || '').toLowerCase() === 'reservas';
+  const count = Math.min(50, Math.max(1, Math.trunc(Number(cantidad) || 3)));
+  const reservaDefaults = ['Gran Reserva', 'Prima', 'Diario'];
+  const items = [];
+  for (let i = 1; i <= count; i++) {
+    const nombre = isReservas
+      ? (reservaDefaults[i - 1] || `Reserva ${i}`)
+      : `Acumulado ${i}`;
+    items.push({ posicion: i, nombre });
+  }
+  return {
+    cantidad: count,
+    global: isReservas ? 'Total Reservas' : 'Total Acumulado',
+    items
+  };
+}
+
+function normalizeCantidadesTipoBingo(rawVal, tipo = 'acumulados') {
+  const isReservas = String(tipo || '').toLowerCase() === 'reservas';
+  let parsed = rawVal;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return getDefaultCantidadesTipoBingo(tipo, 3);
+  }
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+  const rawCount = parsed.cantidad !== undefined && parsed.cantidad !== null
+    ? Math.trunc(Number(parsed.cantidad))
+    : (rawItems.length > 0 ? rawItems.length : 3);
+  const count = Math.min(50, Math.max(1, Number.isNaN(rawCount) ? 3 : rawCount));
+  const defaultObj = getDefaultCantidadesTipoBingo(tipo, count);
+  const globalName = String(parsed.global ?? '').trim() || defaultObj.global;
+
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    const src = rawItems[i];
+    const srcName = typeof src === 'string'
+      ? src.trim()
+      : String(src?.nombre ?? '').trim();
+    items.push({
+      posicion: i + 1,
+      nombre: srcName || defaultObj.items[i].nombre
+    });
+  }
+
+  return {
+    cantidad: count,
+    global: globalName,
+    items
+  };
+}
+
 export async function getConfiguracionBingoModel(params = {}) {
   const salaUuid = String(params.sala_uuid || params.sala_id || '').trim();
   const buildDefault = (sId = null) => ({
@@ -10079,6 +10137,7 @@ export async function getConfiguracionBingoModel(params = {}) {
     sala_uuid: sId,
     sala_id: sId,
     tipo_bingo: 'acumulados',
+    cantidades_tipo_bingo: getDefaultCantidadesTipoBingo('acumulados', 3),
     cartones_por_serie: 6,
     decimales_visuales: 2,
     permitir_precio_cero: true
@@ -10102,6 +10161,7 @@ export async function getConfiguracionBingoModel(params = {}) {
           cb.sala_uuid,
           cb.sala_uuid AS sala_id,
           COALESCE(cb.tipo_bingo, 'acumulados') AS tipo_bingo,
+          cb.cantidades_tipo_bingo,
           COALESCE(cb.cartones_por_serie, 6)::int AS cartones_por_serie,
           COALESCE(cb.decimales_visuales, 2)::int AS decimales_visuales,
           COALESCE(cb.permitir_precio_cero, true) AS permitir_precio_cero,
@@ -10112,7 +10172,12 @@ export async function getConfiguracionBingoModel(params = {}) {
           AND COALESCE(cb.is_deleted, false) = false
         LIMIT 1
       `;
-      return { success: true, data: rows[0] || buildDefault(salaUuid) };
+      if (rows[0]) {
+        const row = rows[0];
+        row.cantidades_tipo_bingo = normalizeCantidadesTipoBingo(row.cantidades_tipo_bingo, row.tipo_bingo);
+        return { success: true, data: row };
+      }
+      return { success: true, data: buildDefault(salaUuid) };
     }
 
     const rows = await sql`
@@ -10122,6 +10187,7 @@ export async function getConfiguracionBingoModel(params = {}) {
         cb.sala_uuid,
         cb.sala_uuid AS sala_id,
         COALESCE(cb.tipo_bingo, 'acumulados') AS tipo_bingo,
+        cb.cantidades_tipo_bingo,
         COALESCE(cb.cartones_por_serie, 6)::int AS cartones_por_serie,
         COALESCE(cb.decimales_visuales, 2)::int AS decimales_visuales,
         COALESCE(cb.permitir_precio_cero, true) AS permitir_precio_cero,
@@ -10131,7 +10197,11 @@ export async function getConfiguracionBingoModel(params = {}) {
       WHERE COALESCE(cb.is_deleted, false) = false
       ORDER BY cb.created_at ASC
     `;
-    return { success: true, data: rows };
+    const normalized = rows.map((r) => ({
+      ...r,
+      cantidades_tipo_bingo: normalizeCantidadesTipoBingo(r.cantidades_tipo_bingo, r.tipo_bingo)
+    }));
+    return { success: true, data: normalized };
   } catch (err) {
     if (err?.code === '42P01' || err?.code === '42703') {
       return { success: true, data: salaUuid ? buildDefault(salaUuid) : [] };
@@ -10148,7 +10218,8 @@ export async function upsertConfiguracionBingoModel(data) {
   const targetSalaUuid = String(salaIdRaw).trim();
 
   const rawTipo = String(data.tipo_bingo || 'acumulados').trim().toLowerCase();
-  const tipoBingo = rawTipo === 'reserva' ? 'reserva' : 'acumulados';
+  const tipoBingo = (rawTipo === 'reservas' || rawTipo === 'reserva') ? 'reservas' : 'acumulados';
+  const cantidadesTipoBingo = normalizeCantidadesTipoBingo(data.cantidades_tipo_bingo, tipoBingo);
 
   const cartonesPorSerie = data.cartones_por_serie !== undefined && data.cartones_por_serie !== null && String(data.cartones_por_serie).trim() !== ''
     ? Math.trunc(Number(data.cartones_por_serie))
@@ -10170,11 +10241,13 @@ export async function upsertConfiguracionBingoModel(data) {
 
   if (isPgConnected && sql) {
     const newUuid = (data.uuid && isUuid(data.uuid)) ? data.uuid : crypto.randomUUID();
+    const cantidadesJson = JSON.stringify(cantidadesTipoBingo);
     const rows = await sql`
       INSERT INTO configuracion_bingo (
         uuid,
         sala_uuid,
         tipo_bingo,
+        cantidades_tipo_bingo,
         cartones_por_serie,
         decimales_visuales,
         permitir_precio_cero
@@ -10183,12 +10256,14 @@ export async function upsertConfiguracionBingoModel(data) {
         ${newUuid}::uuid,
         ${targetSalaUuid}::uuid,
         ${tipoBingo},
+        ${cantidadesJson}::jsonb,
         ${cartonesPorSerie},
         ${decimalesVisuales},
         ${permitirPrecioCero}
       )
       ON CONFLICT (sala_uuid) DO UPDATE SET
         tipo_bingo = EXCLUDED.tipo_bingo,
+        cantidades_tipo_bingo = EXCLUDED.cantidades_tipo_bingo,
         cartones_por_serie = EXCLUDED.cartones_por_serie,
         decimales_visuales = EXCLUDED.decimales_visuales,
         permitir_precio_cero = EXCLUDED.permitir_precio_cero,
@@ -10197,7 +10272,11 @@ export async function upsertConfiguracionBingoModel(data) {
         updated_at = CURRENT_TIMESTAMP
       RETURNING *, uuid AS id, sala_uuid AS sala_id
     `;
-    return rows[0];
+    const saved = rows[0];
+    if (saved) {
+      saved.cantidades_tipo_bingo = normalizeCantidadesTipoBingo(saved.cantidades_tipo_bingo, saved.tipo_bingo);
+    }
+    return saved;
   }
 
   inMemoryData.configuracion_bingo = inMemoryData.configuracion_bingo || [];
@@ -10207,6 +10286,7 @@ export async function upsertConfiguracionBingoModel(data) {
     sala_uuid: targetSalaUuid,
     sala_id: targetSalaUuid,
     tipo_bingo: tipoBingo,
+    cantidades_tipo_bingo: cantidadesTipoBingo,
     cartones_por_serie: cartonesPorSerie,
     decimales_visuales: decimalesVisuales,
     permitir_precio_cero: permitirPrecioCero,
