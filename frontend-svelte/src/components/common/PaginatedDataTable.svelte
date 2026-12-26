@@ -701,10 +701,19 @@
   let editingInlineId = null;
   let inlineDraft = {};
 
+  function getLocalTodayISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   // Desincorporar Modal State
   let isDesincorporarModalOpen = false;
   let itemToDesincorporar = null;
   let motivoDesincorporacion = '';
+  let fechaEgresoDesincorporacion = getLocalTodayISO();
 
   // Delete Modal States
   let isDeleteModalOpen = false;
@@ -1124,6 +1133,7 @@
       ...item,
       ...(item.fecha_nacimiento !== undefined || hasCol('fecha_nacimiento') ? { fecha_nacimiento: formatDateForInput(item.fecha_nacimiento) } : {}),
       ...(item.fecha_ingreso !== undefined || hasCol('fecha_ingreso') ? { fecha_ingreso: formatDateForInput(item.fecha_ingreso) } : {}),
+      ...(item.fecha_egreso !== undefined || hasCol('fecha_egreso') ? { fecha_egreso: formatDateForInput(item.fecha_egreso) } : {}),
       ...(item.hora_entrada !== undefined || hasCol('hora_entrada') ? { hora_entrada: item.hora_entrada || '' } : {}),
       ...(item.hora_salida !== undefined || hasCol('hora_salida') ? { hora_salida: item.hora_salida || '' } : {}),
       ...(item.color !== undefined || hasCol('color') ? { color: item.color || '#FFFF99' } : {}),
@@ -1170,22 +1180,29 @@
     if (!canDelete) return;
     itemToDesincorporar = item;
     motivoDesincorporacion = '';
+    fechaEgresoDesincorporacion = getLocalTodayISO();
     isDesincorporarModalOpen = true;
   }
 
   function confirmDesincorporar() {
     if (!canDelete) return;
+    if (!fechaEgresoDesincorporacion) {
+      triggerToast('Debe seleccionar la fecha de egreso', 'warning');
+      return;
+    }
     if (!motivoDesincorporacion.trim()) {
       triggerToast('Debe ingresar el motivo de la desincorporación', 'warning');
       return;
     }
     dispatch('desincorporate', {
       ...itemToDesincorporar,
+      fecha_egreso: fechaEgresoDesincorporacion,
       motivo_desincorporacion: motivoDesincorporacion.trim()
     });
     isDesincorporarModalOpen = false;
     itemToDesincorporar = null;
     motivoDesincorporacion = '';
+    fechaEgresoDesincorporacion = getLocalTodayISO();
   }
 
   function promptDelete(item) {
@@ -1580,7 +1597,7 @@
                         {/each}
                       </select>
 
-                    {:else if col.type === 'fecha_nacimiento' || col.type === 'fecha_ingreso' || col.type === 'date'}
+                    {:else if col.type === 'fecha_nacimiento' || col.type === 'fecha_ingreso' || col.type === 'fecha_egreso' || col.type === 'date'}
                       <!-- Date Input for Birthday / Join Date -->
                       <input 
                         type="date" 
@@ -1940,6 +1957,16 @@
                       <span style="color: #94a3b8; font-style: italic; font-size: 12px;">—</span>
                     {/if}
 
+                  {:else if col.type === 'fecha_egreso'}
+                    <!-- READ-ONLY Fecha de Egreso (Desincorporados) -->
+                    {#if item[col.key]}
+                      <span style="font-size: 12.5px; font-weight: 800; color: #be123c; white-space: nowrap;">
+                        {formatDateDDMMYYYY(item[col.key])}
+                      </span>
+                    {:else}
+                      <span style="color: #94a3b8; font-style: italic; font-size: 12px;">—</span>
+                    {/if}
+
                   {:else if col.type === 'bingo_operatividad'}
                     {@const opTotal = Math.max(0, Math.trunc(Number(item[col.key] || 0)))}
                     {@const opCps = Math.max(1, Math.trunc(Number(item.cartones_por_serie || 6)))}
@@ -2248,10 +2275,22 @@
       <!-- Modal Body -->
       <div style="padding: 20px;">
         <p style="font-size: 13.5px; color: #334155; margin-top: 0; margin-bottom: 14px; line-height: 1.5;">
-          Indique el motivo por el cual está desincorporando al empleado 
+          Indique la fecha de egreso y el motivo por el cual está desincorporando al empleado 
           <strong style="color: #0f172a;">{toTitleCase(itemToDesincorporar.nombre)}</strong> 
           <span style="font-family: monospace; color: #2563eb; font-weight: 700;">(#{itemToDesincorporar.id})</span>:
         </p>
+
+        <div style="margin-bottom: 14px;">
+          <label for="fecha_egreso_desincorporacion" style="display: block; font-size: 11.5px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 6px;">
+            Fecha de Egreso <span style="color: #e11d48;">*</span>
+          </label>
+          <input
+            id="fecha_egreso_desincorporacion"
+            type="date"
+            bind:value={fechaEgresoDesincorporacion}
+            style="width: 100%; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 9px 12px; font-size: 13.5px; font-weight: 700; outline: none; font-family: inherit; color: #0f172a; background: #ffffff; box-sizing: border-box;"
+          />
+        </div>
 
         <label for="motivo_desincorporacion_txt" style="display: block; font-size: 11.5px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 6px;">
           Motivo de Desincorporación <span style="color: #e11d48;">*</span>

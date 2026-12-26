@@ -371,6 +371,14 @@
     }
   }
 
+  function getLocalTodayISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   async function handleDesincorporate(event) {
     const item = event.detail;
     const targetUuid = item.uuid || item.id;
@@ -378,6 +386,7 @@
       await masterEmpleadosActions.update(targetUuid, {
         ...item,
         activo: false,
+        fecha_egreso: item.fecha_egreso || getLocalTodayISO(),
         motivo_desincorporacion: item.motivo_desincorporacion || 'Sin motivo especificado'
       });
       triggerToast(`Empleado ${toTitleCase(item.nombre)} desincorporado exitosamente`, 'success');
@@ -391,10 +400,11 @@
 
   async function handleBatchDesincorporate(event) {
     const ids = event.detail;
+    const todayIso = getLocalTodayISO();
     let count = 0;
     for (const id of ids) {
       try {
-        await masterEmpleadosActions.update(id, { activo: false });
+        await masterEmpleadosActions.update(id, { activo: false, fecha_egreso: todayIso });
         count++;
       } catch (e) {
         console.error(e);

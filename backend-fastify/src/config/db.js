@@ -590,6 +590,14 @@ export async function initDb() {
       console.warn('Advertencia creando índices de attlogs:', eAttIdx.message);
     }
 
+    // Garantizar columna fecha_egreso en empleados (RRHH: Desincorporados)
+    try {
+      await sql`ALTER TABLE empleados ADD COLUMN IF NOT EXISTS fecha_egreso DATE DEFAULT NULL;`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_empleados_fecha_egreso ON empleados (fecha_egreso);`;
+    } catch (eEmpEgreso) {
+      console.warn('Advertencia migrando fecha_egreso en empleados:', eEmpEgreso.message);
+    }
+
     isPgConnected = true;
     lastDbError = null;
     if (reconnectTimer) {

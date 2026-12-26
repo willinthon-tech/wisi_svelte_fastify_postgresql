@@ -902,8 +902,22 @@
               </span>
             </div>
 
-            <!-- Fila 3: CARGO (+ Biométrico y Estado si es Marcaje) -->
-            {#if mode === 'empleado' || mode === 'desincorporado' || !item.event_time}
+            <!-- Fila 3: CARGO (+ Fecha de Egreso si es Desincorporado, o Biométrico y Estado si es Marcaje) -->
+            {#if mode === 'desincorporado'}
+              <div class="grid-cell cell-span-2">
+                <span class="cell-label">CARGO</span>
+                <span class="cell-value cell-value-cargo" title={cleanUtf8(item.cargo_nombre) || "—"}>
+                  {cleanUtf8(item.cargo_nombre) || "—"}
+                </span>
+              </div>
+
+              <div class="grid-cell">
+                <span class="cell-label">FECHA DE EGRESO</span>
+                <span class="cell-value cell-value-egreso" title={formatDate(item.fecha_egreso)}>
+                  {formatDate(item.fecha_egreso)}
+                </span>
+              </div>
+            {:else if mode === 'empleado' || !item.event_time}
               <!-- Fila 3 completa para Cargo en Empleados -->
               <div class="grid-cell cell-span-3">
                 <span class="cell-label">CARGO</span>
@@ -1308,8 +1322,17 @@
     min-width: 0;
   }
 
+  .cell-span-2 {
+    grid-column: span 2;
+  }
+
   .cell-span-3 {
     grid-column: span 3;
+  }
+
+  .cell-value-egreso {
+    color: #be123c;
+    font-weight: 800;
   }
 
   .cell-label {
@@ -1562,6 +1585,12 @@
       padding: 12px 14px;
       gap: 8px 12px;
       flex-shrink: 0;
+    }
+    .cell-span-2 {
+      grid-column: span 1;
+    }
+    .cell-span-3 {
+      grid-column: span 2;
     }
   }
 </style>

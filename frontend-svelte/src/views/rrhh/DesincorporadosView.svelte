@@ -244,6 +244,7 @@
     { key: 'cedula', label: 'Cédula', sortable: true, editable: true },
     { key: 'fecha_nacimiento', label: 'Fecha de Nacimiento', type: 'fecha_nacimiento', sortable: true, editable: true },
     { key: 'fecha_ingreso', label: 'Fecha de Ingreso', type: 'fecha_ingreso', sortable: true, editable: true },
+    { key: 'fecha_egreso', label: 'Fecha de Egreso', type: 'fecha_egreso', sortable: true, editable: true },
     { key: 'cargo_nombre', keyId: 'cargo_uuid', label: 'Cargo', sortable: true, editable: true, options: filteredCargosStore },
     { key: 'sala_nombre', label: 'Sala', sortable: true, editable: false }
   ];
@@ -275,6 +276,7 @@
         cargo_uuid: cargoUuid ? String(cargoUuid) : undefined,
         cargo_id: cargoUuid ? String(cargoUuid) : undefined,
         fecha_ingreso: detail.fecha_ingreso || undefined,
+        fecha_egreso: null,
         activo: true,
         motivo_desincorporacion: null
       });
@@ -292,7 +294,7 @@
     let count = 0;
     for (const id of ids) {
       try {
-        await masterEmpleadosActions.update(id, { activo: true });
+        await masterEmpleadosActions.update(id, { activo: true, fecha_egreso: null, motivo_desincorporacion: null });
         count++;
       } catch (e) {
         console.error(e);

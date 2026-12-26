@@ -3738,6 +3738,7 @@ export async function getEmpleadosModel(params = {}) {
     'sexo': 'e.sexo',
     'fecha_nacimiento': 'e.fecha_nacimiento',
     'fecha_ingreso': 'e.fecha_ingreso',
+    'fecha_egreso': 'e.fecha_egreso',
     'cargo_nombre': 'c.nombre',
     'area_nombre': 'a.nombre',
     'departamento_nombre': 'd.nombre',
@@ -3766,6 +3767,7 @@ export async function getEmpleadosModel(params = {}) {
              e.created_at, e.updated_at,
              to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
              to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
+             to_char(e.fecha_egreso, 'YYYY-MM-DD') AS fecha_egreso,
              c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, s.nombre AS sala_nombre
       FROM empleados e
       LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
@@ -3782,6 +3784,7 @@ export async function getEmpleadosModel(params = {}) {
              e.created_at, e.updated_at,
              to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
              to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
+             to_char(e.fecha_egreso, 'YYYY-MM-DD') AS fecha_egreso,
              c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, s.nombre AS sala_nombre
       FROM empleados e
       LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
@@ -3982,11 +3985,12 @@ export async function createEmpleadoModel(data) {
 
     const fIngreso = cleanDateOnly(data.fecha_ingreso);
     const fNacimiento = cleanDateOnly(data.fecha_nacimiento);
+    const fEgreso = cleanDateOnly(data.fecha_egreso);
     const rawCargo = data.cargo_uuid || data.cargo_id;
     const isCargoU = rawCargo && isUuid(rawCargo);
 
     const rows = await sql`
-      INSERT INTO empleados (uuid, foto, nombre, cedula, fecha_ingreso, fecha_nacimiento, sexo, cargo_uuid, activo, motivo_desincorporacion)
+      INSERT INTO empleados (uuid, foto, nombre, cedula, fecha_ingreso, fecha_nacimiento, fecha_egreso, sexo, cargo_uuid, activo, motivo_desincorporacion)
       VALUES (
         ${empUuid}::uuid, 
         ${foto}, 
@@ -3994,6 +3998,7 @@ export async function createEmpleadoModel(data) {
         ${data.cedula}, 
         ${fIngreso ? sql`${fIngreso}::date` : sql`NULL`}, 
         ${fNacimiento ? sql`${fNacimiento}::date` : sql`NULL`}, 
+        ${fEgreso ? sql`${fEgreso}::date` : sql`NULL`}, 
         ${data.sexo || 'Masculino'}, 
         ${isCargoU ? sql`${rawCargo}::uuid` : sql`NULL`}, 
         ${data.activo ?? true}, 
@@ -4105,6 +4110,18 @@ export async function updateEmpleadoModel(id, data) {
 
     const activo = data.activo !== undefined ? Boolean(data.activo) : existing.activo;
     const motivo_desincorporacion = data.motivo_desincorporacion !== undefined ? data.motivo_desincorporacion : existing.motivo_desincorporacion;
+    let fecha_egreso;
+    if (data.fecha_egreso !== undefined) {
+      fecha_egreso = cleanDateOnly(data.fecha_egreso);
+    } else if (activo === true && existing.activo === false) {
+      // Al reincorporar, limpiar fecha de egreso si no se indicó explícitamente
+      fecha_egreso = null;
+    } else if (activo === false && existing.activo !== false) {
+      // Al desincorporar sin enviar fecha explícita (ej. lote), usar fecha de hoy
+      fecha_egreso = cleanDateOnly(new Date().toISOString().split('T')[0]);
+    } else {
+      fecha_egreso = cleanDateOnly(existing.fecha_egreso);
+    }
 
     const rows = await sql`
       UPDATE empleados
@@ -4113,6 +4130,7 @@ export async function updateEmpleadoModel(id, data) {
           cedula = ${cedula},
           fecha_ingreso = ${fecha_ingreso ? sql`${fecha_ingreso}::date` : sql`NULL`},
           fecha_nacimiento = ${fecha_nacimiento ? sql`${fecha_nacimiento}::date` : sql`NULL`},
+          fecha_egreso = ${fecha_egreso ? sql`${fecha_egreso}::date` : sql`NULL`},
           sexo = ${sexo},
           cargo_uuid = ${isCargoU ? sql`${rawCargo}::uuid` : sql`cargo_uuid`},
           activo = ${activo},
@@ -4144,6 +4162,7 @@ export async function updateEmpleadoModel(id, data) {
              e.created_at, e.updated_at,
              to_char(e.fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
              to_char(e.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
+             to_char(e.fecha_egreso, 'YYYY-MM-DD') AS fecha_egreso,
              c.nombre AS cargo_nombre, a.nombre AS area_nombre, d.nombre AS departamento_nombre, s.uuid AS sala_id, s.uuid AS sala_uuid, s.nombre AS sala_nombre
       FROM empleados e
       LEFT JOIN cargos c ON e.cargo_uuid = c.uuid
