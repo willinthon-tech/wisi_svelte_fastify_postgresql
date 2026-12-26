@@ -567,6 +567,7 @@ export async function initDb() {
         CREATE TABLE IF NOT EXISTS configuracion_bingo (
           uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           sala_uuid UUID NOT NULL UNIQUE REFERENCES salas(uuid) ON DELETE CASCADE,
+          tipo_bingo VARCHAR(30) NOT NULL DEFAULT 'acumulados',
           cartones_por_serie INTEGER NOT NULL DEFAULT 6 CHECK (cartones_por_serie >= 1),
           decimales_visuales INTEGER NOT NULL DEFAULT 2 CHECK (decimales_visuales >= 0 AND decimales_visuales <= 6),
           permitir_precio_cero BOOLEAN NOT NULL DEFAULT true,
@@ -577,6 +578,7 @@ export async function initDb() {
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
       `;
+      await sql`ALTER TABLE configuracion_bingo ADD COLUMN IF NOT EXISTS tipo_bingo VARCHAR(30) NOT NULL DEFAULT 'acumulados';`;
       await sql`CREATE INDEX IF NOT EXISTS configuracion_bingo_sala_uuid_idx ON configuracion_bingo (sala_uuid);`;
 
       await sql`

@@ -10078,6 +10078,7 @@ export async function getConfiguracionBingoModel(params = {}) {
     id: null,
     sala_uuid: sId,
     sala_id: sId,
+    tipo_bingo: 'acumulados',
     cartones_por_serie: 6,
     decimales_visuales: 2,
     permitir_precio_cero: true
@@ -10100,6 +10101,7 @@ export async function getConfiguracionBingoModel(params = {}) {
           cb.uuid AS id,
           cb.sala_uuid,
           cb.sala_uuid AS sala_id,
+          COALESCE(cb.tipo_bingo, 'acumulados') AS tipo_bingo,
           COALESCE(cb.cartones_por_serie, 6)::int AS cartones_por_serie,
           COALESCE(cb.decimales_visuales, 2)::int AS decimales_visuales,
           COALESCE(cb.permitir_precio_cero, true) AS permitir_precio_cero,
@@ -10119,6 +10121,7 @@ export async function getConfiguracionBingoModel(params = {}) {
         cb.uuid AS id,
         cb.sala_uuid,
         cb.sala_uuid AS sala_id,
+        COALESCE(cb.tipo_bingo, 'acumulados') AS tipo_bingo,
         COALESCE(cb.cartones_por_serie, 6)::int AS cartones_por_serie,
         COALESCE(cb.decimales_visuales, 2)::int AS decimales_visuales,
         COALESCE(cb.permitir_precio_cero, true) AS permitir_precio_cero,
@@ -10130,7 +10133,7 @@ export async function getConfiguracionBingoModel(params = {}) {
     `;
     return { success: true, data: rows };
   } catch (err) {
-    if (err?.code === '42P01') {
+    if (err?.code === '42P01' || err?.code === '42703') {
       return { success: true, data: salaUuid ? buildDefault(salaUuid) : [] };
     }
     throw err;
@@ -10143,6 +10146,9 @@ export async function upsertConfiguracionBingoModel(data) {
     throw new Error('Debe seleccionar una sala válida');
   }
   const targetSalaUuid = String(salaIdRaw).trim();
+
+  const rawTipo = String(data.tipo_bingo || 'acumulados').trim().toLowerCase();
+  const tipoBingo = rawTipo === 'reserva' ? 'reserva' : 'acumulados';
 
   const cartonesPorSerie = data.cartones_por_serie !== undefined && data.cartones_por_serie !== null && String(data.cartones_por_serie).trim() !== ''
     ? Math.trunc(Number(data.cartones_por_serie))
@@ -10168,6 +10174,7 @@ export async function upsertConfiguracionBingoModel(data) {
       INSERT INTO configuracion_bingo (
         uuid,
         sala_uuid,
+        tipo_bingo,
         cartones_por_serie,
         decimales_visuales,
         permitir_precio_cero
@@ -10175,11 +10182,13 @@ export async function upsertConfiguracionBingoModel(data) {
       VALUES (
         ${newUuid}::uuid,
         ${targetSalaUuid}::uuid,
+        ${tipoBingo},
         ${cartonesPorSerie},
         ${decimalesVisuales},
         ${permitirPrecioCero}
       )
       ON CONFLICT (sala_uuid) DO UPDATE SET
+        tipo_bingo = EXCLUDED.tipo_bingo,
         cartones_por_serie = EXCLUDED.cartones_por_serie,
         decimales_visuales = EXCLUDED.decimales_visuales,
         permitir_precio_cero = EXCLUDED.permitir_precio_cero,
@@ -10197,6 +10206,7 @@ export async function upsertConfiguracionBingoModel(data) {
     uuid: existingIdx !== -1 ? inMemoryData.configuracion_bingo[existingIdx].uuid : crypto.randomUUID(),
     sala_uuid: targetSalaUuid,
     sala_id: targetSalaUuid,
+    tipo_bingo: tipoBingo,
     cartones_por_serie: cartonesPorSerie,
     decimales_visuales: decimalesVisuales,
     permitir_precio_cero: permitirPrecioCero,

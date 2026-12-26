@@ -144,12 +144,14 @@
 
   // Estado Configuración General de Bingo (por sala)
   let configGeneral = {
+    tipo_bingo: "acumulados",
     cartones_por_serie: 6,
     decimales_visuales: 2,
     permitir_precio_cero: true
   };
   let loadingConfig = false;
   let savingConfig = false;
+  let formTipoBingo = "acumulados";
   let formCartonesPorSerie = "6";
   let formDecimalesVisuales = "2";
   let formPermitirPrecioCero = true;
@@ -224,6 +226,8 @@
   let editingValorUuid = null;
   let deletingValorUuid = null;
 
+  $: tipoBingo = String(configGeneral?.tipo_bingo || "acumulados").toLowerCase() === "reserva" ? "reserva" : "acumulados";
+  $: tipoBingoLabel = tipoBingo === "reserva" ? "Reserva" : "Acumulados";
   $: cartonesPorSerie = Math.max(1, Math.trunc(Number(configGeneral?.cartones_por_serie || 6)));
   $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configGeneral?.decimales_visuales ?? 2))));
   $: permitirPrecioCero = configGeneral?.permitir_precio_cero !== false;
@@ -391,14 +395,16 @@
       const json = await res.json();
       const d = (res.ok && json?.success && json?.data) ? json.data : null;
       configGeneral = {
+        tipo_bingo: String(d?.tipo_bingo || "acumulados").toLowerCase() === "reserva" ? "reserva" : "acumulados",
         cartones_por_serie: Math.max(1, Math.trunc(Number(d?.cartones_por_serie ?? 6))),
         decimales_visuales: Math.min(6, Math.max(0, Math.trunc(Number(d?.decimales_visuales ?? 2)))),
         permitir_precio_cero: d?.permitir_precio_cero !== undefined ? Boolean(d.permitir_precio_cero) : true
       };
     } catch (err) {
       console.warn("Error cargando configuracion_bingo:", err);
-      configGeneral = { cartones_por_serie: 6, decimales_visuales: 2, permitir_precio_cero: true };
+      configGeneral = { tipo_bingo: "acumulados", cartones_por_serie: 6, decimales_visuales: 2, permitir_precio_cero: true };
     } finally {
+      formTipoBingo = configGeneral.tipo_bingo;
       formCartonesPorSerie = String(configGeneral.cartones_por_serie);
       formDecimalesVisuales = String(configGeneral.decimales_visuales);
       formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
@@ -425,6 +431,7 @@
       triggerToast("Los decimales visuales deben estar entre 0 y 6", "warning");
       return;
     }
+    const nextTipoBingo = String(formTipoBingo || "acumulados").toLowerCase() === "reserva" ? "reserva" : "acumulados";
 
     savingConfig = true;
     try {
@@ -433,6 +440,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sala_uuid: selectedSalaUuid,
+          tipo_bingo: nextTipoBingo,
           cartones_por_serie: cps,
           decimales_visuales: dec,
           permitir_precio_cero: Boolean(formPermitirPrecioCero)
@@ -443,10 +451,12 @@
         throw new Error(json?.error || "No se pudo guardar la configuración general");
       }
       configGeneral = {
+        tipo_bingo: String(json.data?.tipo_bingo || nextTipoBingo).toLowerCase() === "reserva" ? "reserva" : "acumulados",
         cartones_por_serie: Number(json.data?.cartones_por_serie ?? cps),
         decimales_visuales: Number(json.data?.decimales_visuales ?? dec),
         permitir_precio_cero: json.data?.permitir_precio_cero !== undefined ? Boolean(json.data.permitir_precio_cero) : Boolean(formPermitirPrecioCero)
       };
+      formTipoBingo = configGeneral.tipo_bingo;
       formCartonesPorSerie = String(configGeneral.cartones_por_serie);
       formDecimalesVisuales = String(configGeneral.decimales_visuales);
       formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
@@ -1727,6 +1737,19 @@
 
           <form class="datos-form" on:submit|preventDefault={handleSubmitConfigGeneral}>
             <div class="form-section-box">
+              <label class="field-label" for="cfg-tipo-bingo">TIPO DE BINGO</label>
+              <select
+                id="cfg-tipo-bingo"
+                class="field-input field-select"
+                bind:value={formTipoBingo}
+                disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+              >
+                <option value="acumulados">Acumulados</option>
+                <option value="reserva">Reserva</option>
+              </select>
+            </div>
+
+            <div class="form-section-box">
               <label class="field-label" for="cfg-cartones-por-serie">CANTIDAD DE CARTONES POR SERIE</label>
               <input
                 id="cfg-cartones-por-serie"
@@ -1794,6 +1817,10 @@
 
           <div class="card-general-summary">
             <div class="general-kpi-grid">
+              <div class="general-kpi-box">
+                <span class="general-kpi-label">Tipo de Bingo</span>
+                <span class="general-kpi-val accent-purple">{tipoBingoLabel}</span>
+              </div>
               <div class="general-kpi-box">
                 <span class="general-kpi-label">Cartones por Serie</span>
                 <span class="general-kpi-val accent-blue">{cartonesPorSerie}</span>
@@ -2844,11 +2871,17 @@
 
   .general-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 1100px) {
+    .general-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 560px) {
     .general-kpi-grid {
       grid-template-columns: 1fr;
     }
@@ -2880,6 +2913,7 @@
   }
 
   .general-kpi-val.accent-blue { color: #1d4ed8; }
+  .general-kpi-val.accent-purple { color: #7c3aed; }
   .general-kpi-val.accent-green { color: #047857; }
   .general-kpi-val.accent-red { color: #dc2626; }
 </style>
