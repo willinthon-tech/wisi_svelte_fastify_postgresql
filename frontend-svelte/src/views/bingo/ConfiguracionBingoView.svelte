@@ -195,10 +195,22 @@
     };
   }
 
+  const MODOS_BINGO = [
+    { value: "1_linea_bingo", label: "1 Línea, Bingo" },
+    { value: "1_linea_doble_linea_bingo", label: "1 Línea, Doble Línea, Bingo" },
+    { value: "solo_bingo", label: "Solo Bingo" }
+  ];
+
+  function normalizeModoBingo(rawVal) {
+    const clean = String(rawVal || "1_linea_bingo").trim().toLowerCase();
+    return MODOS_BINGO.some((m) => m.value === clean) ? clean : "1_linea_bingo";
+  }
+
   // Estado Configuración General de Bingo (por sala)
   let configGeneral = {
     tipo_bingo: "acumulados",
     cantidades_tipo_bingo: getDefaultCantidadesTipoBingo("acumulados", 3),
+    modo_bingo: "1_linea_bingo",
     cartones_por_serie: 6,
     decimales_visuales: 2,
     permitir_precio_cero: true
@@ -208,6 +220,7 @@
   let formTipoBingo = "acumulados";
   let formCantidadTipoBingo = "3";
   let formCantidadesTipoBingo = getDefaultCantidadesTipoBingo("acumulados", 3);
+  let formModoBingo = "1_linea_bingo";
   let formCartonesPorSerie = "6";
   let formDecimalesVisuales = "2";
   let formPermitirPrecioCero = true;
@@ -383,6 +396,8 @@
   $: tipoBingo = ["reservas", "reserva"].includes(String(configGeneral?.tipo_bingo || "acumulados").toLowerCase()) ? "reservas" : "acumulados";
   $: tipoBingoLabel = tipoBingo === "reservas" ? "Reservas" : "Acumulados";
   $: savedCantidadesTipo = normalizeCantidadesTipoBingo(configGeneral?.cantidades_tipo_bingo, tipoBingo);
+  $: modoBingo = normalizeModoBingo(configGeneral?.modo_bingo);
+  $: modoBingoLabel = MODOS_BINGO.find((m) => m.value === modoBingo)?.label || "1 Línea, Bingo";
   $: cartonesPorSerie = Math.max(1, Math.trunc(Number(configGeneral?.cartones_por_serie || 6)));
   $: decimalesVisuales = Math.min(6, Math.max(0, Math.trunc(Number(configGeneral?.decimales_visuales ?? 2))));
   $: permitirPrecioCero = configGeneral?.permitir_precio_cero !== false;
@@ -551,9 +566,11 @@
       const d = (res.ok && json?.success && json?.data) ? json.data : null;
       const resolvedTipo = ["reservas", "reserva"].includes(String(d?.tipo_bingo || "acumulados").toLowerCase()) ? "reservas" : "acumulados";
       const resolvedCantidades = normalizeCantidadesTipoBingo(d?.cantidades_tipo_bingo, resolvedTipo);
+      const resolvedModo = normalizeModoBingo(d?.modo_bingo);
       configGeneral = {
         tipo_bingo: resolvedTipo,
         cantidades_tipo_bingo: resolvedCantidades,
+        modo_bingo: resolvedModo,
         cartones_por_serie: Math.max(1, Math.trunc(Number(d?.cartones_por_serie ?? 6))),
         decimales_visuales: Math.min(6, Math.max(0, Math.trunc(Number(d?.decimales_visuales ?? 2)))),
         permitir_precio_cero: d?.permitir_precio_cero !== undefined ? Boolean(d.permitir_precio_cero) : true
@@ -563,6 +580,7 @@
       configGeneral = {
         tipo_bingo: "acumulados",
         cantidades_tipo_bingo: getDefaultCantidadesTipoBingo("acumulados", 3),
+        modo_bingo: "1_linea_bingo",
         cartones_por_serie: 6,
         decimales_visuales: 2,
         permitir_precio_cero: true
@@ -571,6 +589,7 @@
       formTipoBingo = configGeneral.tipo_bingo;
       formCantidadesTipoBingo = normalizeCantidadesTipoBingo(configGeneral.cantidades_tipo_bingo, configGeneral.tipo_bingo);
       formCantidadTipoBingo = String(formCantidadesTipoBingo.cantidad);
+      formModoBingo = normalizeModoBingo(configGeneral.modo_bingo);
       formCartonesPorSerie = String(configGeneral.cartones_por_serie);
       formDecimalesVisuales = String(configGeneral.decimales_visuales);
       formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
@@ -604,6 +623,7 @@
     }
     const nextTipoBingo = ["reservas", "reserva"].includes(String(formTipoBingo || "acumulados").toLowerCase()) ? "reservas" : "acumulados";
     const syncedCantidades = syncCantidadesCount(cantNum, nextTipoBingo, formCantidadesTipoBingo);
+    const nextModoBingo = normalizeModoBingo(formModoBingo);
 
     savingConfig = true;
     try {
@@ -614,6 +634,7 @@
           sala_uuid: selectedSalaUuid,
           tipo_bingo: nextTipoBingo,
           cantidades_tipo_bingo: syncedCantidades,
+          modo_bingo: nextModoBingo,
           cartones_por_serie: cps,
           decimales_visuales: dec,
           permitir_precio_cero: Boolean(formPermitirPrecioCero)
@@ -625,9 +646,11 @@
       }
       const savedTipo = ["reservas", "reserva"].includes(String(json.data?.tipo_bingo || nextTipoBingo).toLowerCase()) ? "reservas" : "acumulados";
       const savedCantidades = normalizeCantidadesTipoBingo(json.data?.cantidades_tipo_bingo || syncedCantidades, savedTipo);
+      const savedModo = normalizeModoBingo(json.data?.modo_bingo || nextModoBingo);
       configGeneral = {
         tipo_bingo: savedTipo,
         cantidades_tipo_bingo: savedCantidades,
+        modo_bingo: savedModo,
         cartones_por_serie: Number(json.data?.cartones_por_serie ?? cps),
         decimales_visuales: Number(json.data?.decimales_visuales ?? dec),
         permitir_precio_cero: json.data?.permitir_precio_cero !== undefined ? Boolean(json.data.permitir_precio_cero) : Boolean(formPermitirPrecioCero)
@@ -635,6 +658,7 @@
       formTipoBingo = configGeneral.tipo_bingo;
       formCantidadesTipoBingo = savedCantidades;
       formCantidadTipoBingo = String(savedCantidades.cantidad);
+      formModoBingo = savedModo;
       formCartonesPorSerie = String(configGeneral.cartones_por_serie);
       formDecimalesVisuales = String(configGeneral.decimales_visuales);
       formPermitirPrecioCero = Boolean(configGeneral.permitir_precio_cero);
@@ -1957,6 +1981,20 @@
             </div>
 
             <div class="form-section-box">
+              <label class="field-label" for="cfg-modo-bingo">MODO BINGO</label>
+              <select
+                id="cfg-modo-bingo"
+                class="field-input field-select"
+                bind:value={formModoBingo}
+                disabled={loadingConfig || savingConfig || (!canAdd && !canEdit)}
+              >
+                {#each MODOS_BINGO as modo (modo.value)}
+                  <option value={modo.value}>{modo.label}</option>
+                {/each}
+              </select>
+            </div>
+
+            <div class="form-section-box">
               <label class="field-label" for="cfg-cartones-por-serie">CANTIDAD DE CARTONES POR SERIE</label>
               <input
                 id="cfg-cartones-por-serie"
@@ -2027,6 +2065,10 @@
               <div class="general-kpi-box">
                 <span class="general-kpi-label">Tipo de Bingo</span>
                 <span class="general-kpi-val accent-purple">{tipoBingoLabel}</span>
+              </div>
+              <div class="general-kpi-box">
+                <span class="general-kpi-label">Modo Bingo</span>
+                <span class="general-kpi-val general-kpi-val-sm accent-teal">{modoBingoLabel}</span>
               </div>
               <div class="general-kpi-box">
                 <span class="general-kpi-label">Cartones por Serie</span>
@@ -3179,21 +3221,16 @@
 
   .general-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;
   }
 
-  @media (max-width: 1100px) {
-    .general-kpi-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+  .general-kpi-val-sm {
+    font-size: 16px;
+    line-height: 1.25;
   }
 
-  @media (max-width: 560px) {
-    .general-kpi-grid {
-      grid-template-columns: 1fr;
-    }
-  }
+  .general-kpi-val.accent-teal { color: #0f766e; }
 
   .general-kpi-box {
     background: #f8fafc;
