@@ -580,6 +580,9 @@ export async function initDb() {
         );
       `;
       await sql`ALTER TABLE configuracion_bingo ADD COLUMN IF NOT EXISTS tipo_bingo VARCHAR(30) NOT NULL DEFAULT 'acumulados';`;
+      await sql`UPDATE configuracion_bingo SET tipo_bingo = 'reservas' WHERE LOWER(TRIM(tipo_bingo)) IN ('prima', 'primas', 'reserva');`;
+      await sql`ALTER TABLE configuracion_bingo DROP CONSTRAINT IF EXISTS configuracion_bingo_tipo_bingo_chk;`;
+      await sql`ALTER TABLE configuracion_bingo ADD CONSTRAINT configuracion_bingo_tipo_bingo_chk CHECK (tipo_bingo IN ('acumulados', 'reservas'));`;
       await sql`ALTER TABLE configuracion_bingo ADD COLUMN IF NOT EXISTS cantidades_tipo_bingo JSONB NOT NULL DEFAULT '{"cantidad":3,"global":"Total Acumulado","items":[{"posicion":1,"nombre":"Acumulado 1"},{"posicion":2,"nombre":"Acumulado 2"},{"posicion":3,"nombre":"Acumulado 3"}]}'::jsonb;`;
       await sql`CREATE INDEX IF NOT EXISTS configuracion_bingo_sala_uuid_idx ON configuracion_bingo (sala_uuid);`;
 
